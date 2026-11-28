@@ -2,6 +2,7 @@ import { dateCommands } from './date-automations.js';
 import {senderSetupCommands} from './sender-setup.js';
 import { z } from 'zod';
 import { studioSchema, studioAssetIds } from './studio.js';
+import { importedHtmlAssetIds, importedHtmlFilenameSchema, importedHtmlSchema } from './imported-html.js';
 import { normalizedEmail } from './subscriber.js';
 import { contactUpdate, dateFilter, emailStateFilter, textStateFilter } from './audience.js';
 import { productFields, templateIds } from './authoring.js';
@@ -34,19 +35,35 @@ export const plans = [
   { id: 'pro', name: 'Pro', currency: 'USD', priceMinor: 3900, contacts: 10000, recipients: 10000, campaigns: 20, emails: 100000, companies: 5, brands: 5, users: null },
 ] as const;
 export const contentSchema = z.object({
-  layout: z.enum(templateIds).optional(), studio: studioSchema.optional(),
+  layout: z.enum(templateIds).optional(), studio: studioSchema.optional(), importedHtml: importedHtmlSchema.optional(),
   title: z.string().trim().max(120), subject: z.string().trim().max(150), preheader: z.string().trim().max(200),
   fromName: z.string().trim().max(100), replyTo: z.string().trim().max(254), heading: z.string().trim().max(150),
   body: z.string().max(12000), ctaLabel: z.string().trim().max(60), ctaUrl: z.string().trim().max(2048),
   assetIds: z.array(z.uuid()).max(limits.campaignImages).refine(ids => new Set(ids).size === ids.length, 'Choose each image once.'),
 }).strict().superRefine((content,ctx)=>{
-  if(!content.studio)return;
-  for(const field of ['subject','fromName','replyTo'] as const){
-    if(/[\p{Cc}\p{Cs}]/u.test(content[field]))ctx.addIssue({code:'custom',path:[field],message:'Use a single line of printable text.'});
+  if(content.studio!==undefined && content.importedHtml!==undefined){
+    ctx.addIssue({code:'custom',path:['importedHtml'],message:'Choose either Newsletter Studio or Preserve HTML design, not both.'});
+    return;
   }
-  const referenced=studioAssetIds(content.studio);
-  if(referenced.length!==content.assetIds.length||referenced.some((id,index)=>id!==content.assetIds[index]))
-    ctx.addIssue({code:'custom',path:['assetIds'],message:'Match the ordered, distinct image IDs used in the Studio blocks.'});
+  if(content.studio!==undefined){
+    for(const field of ['subject','fromName','replyTo'] as const){
+      if(/[\p{Cc}\p{Cs}]/u.test(content[field]))ctx.addIssue({code:'custom',path:[field],message:'Use a single line of printable text.'});
+    }
+    const referenced=studioAssetIds(content.studio);
+    if(referenced.length!==content.assetIds.length||referenced.some((id,index)=>id!==content.assetIds[index]))
+      ctx.addIssue({code:'custom',path:['assetIds'],message:'Match the ordered, distinct image IDs used in the Studio blocks.'});
+    return;
+  }
+  if(content.importedHtml!==undefined){
+    for(const field of ['subject','fromName','replyTo'] as const){
+      if(/[\p{Cc}\p{Cs}]/u.test(content[field]))ctx.addIssue({code:'custom',path:[field],message:'Use a single line of printable text.'});
+    }
+    const referenced=importedHtmlAssetIds(content.importedHtml);
+    if(referenced.length!==content.assetIds.length||referenced.some((id,index)=>id!==content.assetIds[index]))
+      ctx.addIssue({code:'custom',path:['assetIds'],message:'Match the ordered, distinct image IDs referenced by the imported HTML document.'});
+    if(/data:image\//i.test(content.importedHtml.html))
+      ctx.addIssue({code:'custom',path:['importedHtml','html'],message:'Imported HTML drafts must not retain embedded data URIs.'});
+  }
 });
 export type CampaignContent = z.infer<typeof contentSchema>;
 export const emptyContent = (): CampaignContent => ({ title: '', subject: '', preheader: '', fromName: '', replyTo: '', heading: '', body: '', ctaLabel: '', ctaUrl: '', assetIds: [] });
@@ -74,6 +91,17 @@ const newsletterImportFields = {
   preheader: contentSchema.shape.preheader,
   fromName: contentSchema.shape.fromName,
   replyTo: contentSchema.shape.replyTo,
+  replace: z.object({id, expectedVersion:z.number().int().positive()}).strict().optional(),
+};
+const htmlImportFields = {
+  brandId: id,
+  source: z.string().min(1),
+  filename: importedHtmlFilenameSchema,
+  title: contentSchema.shape.title.optional(),
+  subject: contentSchema.shape.subject.optional(),
+  preheader: contentSchema.shape.preheader.optional(),
+  fromName: contentSchema.shape.fromName.optional(),
+  replyTo: contentSchema.shape.replyTo.optional(),
   replace: z.object({id, expectedVersion:z.number().int().positive()}).strict().optional(),
 };
 export const commands = {
@@ -121,6 +149,8 @@ export const commands = {
   'sender.verify': descriptor('Check the public domain ownership TXT record. This never activates a provider.', 'owner',true,{operationKey:key,brandId:id}),
   'campaign.previewImport': descriptor('Convert the reviewed newsletter and validate photo mappings within this brand. Returns editable content and its digest.', 'draft:write', false, newsletterImportFields),
   'campaign.commitImport': descriptor('Create an editable draft from the exact reviewed import, or explicitly replace the specified revision. Retry an identical request with its original operation key.', 'draft:write', true, { ...newsletterImportFields, digest:z.string().regex(/^[a-f0-9]{64}$/), operationKey:key }),
+  'campaign.previewHtmlImport': descriptor('Sanitize an HTML email while preserving table layout and supported CSS, extract embedded raster images in memory, and return an isolated preview, metadata suggestions, warnings and review digest. Source limit: 2 MiB UTF-8.', 'draft:write', false, htmlImportFields),
+  'campaign.commitHtmlImport': descriptor('Save a versioned Preserve HTML design draft from the exact reviewed HTML import, or explicitly replace the specified revision. Automatically persists newly extracted brand images (requires assets:write when storing new images). Retry an identical request with its original operation key.', 'draft:write', true, { ...htmlImportFields, title: contentSchema.shape.title.min(1, 'Enter a draft title.'), digest:z.string().regex(/^[a-f0-9]{64}$/), operationKey:key }),
   'campaign.fromTemplate': descriptor('Create a campaign draft from a newsletter layout.', 'draft:write', true, {operationKey:key,brandId:id,templateId:z.enum(templateIds)}),
   'campaign.fromProduct': descriptor('Prepare a draft from approved product details and existing brand images.', 'draft:write', true, {operationKey:key,brandId:id,...productFields,assetIds:contentSchema.shape.assetIds}),
   'rehearsal.methods': descriptor('List rehearsal methods available to this brand. Ordinary customer delivery is never enabled.', 'campaign:rehearse', false, {brandId:id}),

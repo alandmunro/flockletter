@@ -1,11 +1,13 @@
-import { prepareNewsletterImport } from './newsletter-import.js';
+import { prepareHtmlNewsletterImport, prepareNewsletterImport } from './newsletter-import.js';
+import { verifyStoredImportedHtml } from './imported-html.js';
 import {giftStatus,recordGift,giftLink} from './gifting.js';
 import {giftPracticeEnabled} from '../shared/gifting.js';
 import {lockWorkspace} from './workspace-lock.js';
 import { studioProblem } from '../shared/studio.js';
 import { withStudio } from '../shared/studio-legacy.js';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { commands, limits, plans, type AssetSummary, type Campaign, type CampaignContent, type Capability, type CommandName, type Connection } from '../shared/contracts.js';
+import { commands, contentSchema, emptyContent, limits, plans, type AssetSummary, type Campaign, type CampaignContent, type Capability, type CommandName, type Connection } from '../shared/contracts.js';
+import { importedHtmlProblem, type ImportedHtmlDocument } from '../shared/imported-html.js';
 import { Database, type Sql } from './db.js';
 import { AppError, requireCondition } from './errors.js';
 import { comparePlan, verifiedMemberCount } from './billing/plan-comparison.js';
@@ -86,6 +88,23 @@ async function checkImages(sql: Sql, actor: Actor, brandId: string, ids: string[
   await brand(sql, actor, brandId);
   const result = await sql.query('SELECT id FROM assets WHERE brand_id=$1 AND id=ANY($2::uuid[])', [brandId, ids]);
   requireCondition(result.rowCount === ids.length, 422, 'image_unavailable', 'Every selected image must belong to this campaign brand.');
+}
+async function checkImportedHtmlAssets(sql: Sql, actor: Actor, brandId: string, doc: ImportedHtmlDocument) {
+  const issue = verifyStoredImportedHtml(doc);
+  requireCondition(!issue, 422, 'imported_html_invalid', issue ?? 'Invalid imported HTML document.');
+  await brand(sql, actor, brandId);
+  if (!doc.assets.length) return;
+  const ids = doc.assets.map((asset) => asset.assetId);
+  const result = await sql.query<{ id: string; sha256: string }>(
+    'SELECT id, sha256 FROM assets WHERE brand_id=$1 AND id=ANY($2::uuid[])',
+    [brandId, ids],
+  );
+  const byId = new Map(result.rows.map((row) => [row.id, row.sha256]));
+  for (const asset of doc.assets) {
+    const storedSha = byId.get(asset.assetId);
+    requireCondition(storedSha !== undefined, 422, 'image_unavailable', 'Every imported HTML image must belong to this campaign brand.');
+    requireCondition(storedSha === asset.sha256, 422, 'image_unavailable', 'Imported HTML image hashes must match the stored brand assets.');
+  }
 }
 
 export class CommandService {
@@ -379,9 +398,131 @@ export class CommandService {
         }
         return this.perform('campaign.create', { brandId: request.brandId, content: review.content, operationKey }, actor, sql);
       }
+      case 'campaign.previewHtmlImport':
+      case 'campaign.commitHtmlImport': {
+        const request = commands[name].schema.parse(raw);
+        await brand(sql, actor, request.brandId);
+        const brandRow = (await sql.query<{ name: string }>('SELECT name FROM brands WHERE id=$1', [request.brandId])).rows[0];
+        if (request.replace) {
+          const target = await campaign(sql, actor, request.replace.id);
+          requireCondition(target.brandId === request.brandId, 404, 'not_found', 'Choose a draft from this brand.');
+          requireCondition(target.version === request.replace.expectedVersion, 409, 'version_conflict', 'Review the current draft revision before replacing it.');
+        }
+        const prepared = await prepareHtmlNewsletterImport(w, request, brandRow?.name ?? '');
+        if (name === 'campaign.previewHtmlImport') {
+          return {
+            digest: prepared.digest,
+            previewHtml: prepared.previewHtml,
+            previewText: prepared.previewText,
+            metadata: prepared.metadata,
+            suggestions: prepared.suggestions,
+            photos: prepared.photos,
+            photoCount: prepared.photoCount,
+            placementCount: prepared.placementCount,
+            tableCount: prepared.tableCount,
+            canonicalBytes: prepared.canonicalBytes,
+            sanitizerVersion: prepared.sanitizerVersion,
+            originalFilename: prepared.originalFilename,
+            originalSha256: prepared.originalSha256,
+            warnings: prepared.warnings,
+            unsubscribe: prepared.unsubscribe,
+          };
+        }
+        const { digest: reviewedDigest } = commands[name].schema.parse(raw);
+        requireCondition(prepared.digest === reviewedDigest, 409, 'import_changed', 'Preview these changes before saving the HTML draft.');
+        const existingShas = prepared.extractedImages.length
+          ? (
+              await sql.query<{ id: string; sha256: string; mime: string }>(
+                'SELECT id, sha256, mime FROM assets WHERE brand_id=$1 AND sha256=ANY($2::text[]) ORDER BY created_at ASC',
+                [request.brandId, prepared.extractedImages.map((img) => img.sha256)],
+              )
+            ).rows
+          : [];
+        const existingBySha = new Map<string, { id: string; mime: string }>();
+        for (const row of existingShas) {
+          if (!existingBySha.has(row.sha256)) existingBySha.set(row.sha256, { id: row.id, mime: row.mime });
+        }
+        const newImages = prepared.extractedImages.filter((img) => {
+          const found = existingBySha.get(img.sha256);
+          return !found || found.mime !== img.mime;
+        });
+        if (newImages.length > 0) {
+          // Persisting newly extracted images requires explicit assets:write permission.
+          authorize(actor, 'asset.uploadBatch');
+        }
+        const used = newImages.length > 0
+          ? (await sql.query<{ total: string; count: string }>('SELECT coalesce(sum(octet_length(bytes)),0) AS total,count(*) FROM assets')).rows[0]
+          : undefined;
+        let storage = Number(used?.total ?? 0);
+        let imageCount = Number(used?.count ?? 0);
+        const boundAssets: ImportedHtmlDocument['assets'] = [];
+        for (const img of prepared.extractedImages) {
+          const existing = existingBySha.get(img.sha256);
+          if (existing && existing.mime === img.mime) {
+            boundAssets.push({ marker: img.marker, assetId: existing.id, sha256: img.sha256 });
+            continue;
+          }
+          requireCondition(storage + img.bytes.length <= limits.workspaceBytes, 422, 'storage_limit', 'This workspace has reached its 100 MiB preparation media limit.');
+          requireCondition(imageCount < limits.assets, 422, 'asset_limit', 'This foundation supports up to 500 images per workspace.');
+          const itemKey = `html-import:${img.sha256}`;
+          const byKey = (await sql.query<{ id: string; sha256: string }>('SELECT id, sha256 FROM assets WHERE brand_id=$1 AND item_key=$2', [request.brandId, itemKey])).rows[0];
+          if (byKey) {
+            requireCondition(byKey.sha256 === img.sha256, 409, 'item_conflict', 'An existing asset key conflicts with this embedded image.');
+            boundAssets.push({ marker: img.marker, assetId: byKey.id, sha256: img.sha256 });
+            continue;
+          }
+          const assetId = randomUUID();
+          await sql.query(
+            'INSERT INTO assets(workspace_id,id,brand_id,item_key,name,mime,bytes,sha256,width,height) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+            [w, assetId, request.brandId, itemKey, img.suggestedName, img.mime, img.bytes, img.sha256, img.width, img.height],
+          );
+          storage += img.bytes.length;
+          imageCount += 1;
+          existingBySha.set(img.sha256, { id: assetId, mime: img.mime });
+          boundAssets.push({ marker: img.marker, assetId, sha256: img.sha256 });
+        }
+        const importedHtml: ImportedHtmlDocument = {
+          version: 1,
+          html: prepared.canonicalHtml,
+          text: prepared.plainText,
+          assets: boundAssets,
+          sanitizerVersion: prepared.sanitizerVersion,
+          originalFilename: prepared.originalFilename,
+          originalSha256: prepared.originalSha256,
+          unsubscribeSlot: prepared.unsubscribe.mode,
+        };
+        const content = contentSchema.parse({
+          ...emptyContent(),
+          ...prepared.metadata,
+          assetIds: boundAssets.map((a) => a.assetId),
+          importedHtml,
+        });
+        await checkImportedHtmlAssets(sql, actor, request.brandId, importedHtml);
+        if (request.replace) {
+          const result = await sql.query<CampaignRow>(
+            'UPDATE campaigns SET content=$1,version=version+1,updated_at=now() WHERE id=$2 AND version=$3 RETURNING *',
+            [JSON.stringify(content), request.replace.id, request.replace.expectedVersion],
+          );
+          requireCondition(result.rows[0], 409, 'version_conflict', 'This draft changed. Reload before replacing.');
+          await audienceBrand(sql, actor, request.brandId);
+          await invalidateStudioReviews(sql, request.replace.id, result.rows[0].version, false);
+          return campaignView(result.rows[0]);
+        }
+        const count = await sql.query<{ count: string }>('SELECT count(*) FROM campaigns');
+        requireCondition(Number(count.rows[0]?.count) < limits.drafts, 422, 'draft_limit', 'This foundation supports up to 100 drafts per workspace.');
+        const rows = await sql.query<CampaignRow>(
+          'INSERT INTO campaigns(workspace_id,id,brand_id,content) VALUES($1,$2,$3,$4) RETURNING *',
+          [w, randomUUID(), request.brandId, JSON.stringify(content)],
+        );
+        return campaignView(rows.rows[0]!);
+      }
       case 'campaign.create': {
         const input = commands[name].schema.parse(raw);
-        await checkImages(sql, actor, input.brandId, input.content.assetIds);
+        if (input.content.importedHtml !== undefined) {
+          await checkImportedHtmlAssets(sql, actor, input.brandId, input.content.importedHtml);
+        } else {
+          await checkImages(sql, actor, input.brandId, input.content.assetIds);
+        }
         const count = await sql.query<{ count: string }>('SELECT count(*) FROM campaigns');
         requireCondition(Number(count.rows[0]?.count) < limits.drafts, 422, 'draft_limit', 'This foundation supports up to 100 drafts per workspace.');
         const content=input.content.studio ? withStudio(input.content,input.content.studio) : input.content;
@@ -398,16 +539,26 @@ export class CommandService {
           requireCondition(input.content.studio,409,'studio_required','This draft uses Newsletter Studio. Preserve its full block document when editing.');
           requireCondition(input.content.studio.version >= current.content.studio.version,409,'studio_version_downgrade','Open this draft in an editor that supports its saved Studio version.');
         }
+        if(current.content.importedHtml!==undefined){
+          const problem=importedHtmlProblem(current.content.importedHtml);
+          requireCondition(!problem,409,'imported_html_unsupported',problem??'This saved HTML draft revision is unsupported.');
+          requireCondition(input.content.importedHtml,409,'imported_html_required','This draft uses Preserve HTML design. Preserve its imported HTML document when editing metadata or replace it through Import newsletter.');
+          requireCondition(input.content.importedHtml.version >= current.content.importedHtml.version,409,'imported_html_version_downgrade','Open this draft in an editor that supports its saved HTML version.');
+        }
         const content=input.content.studio ? withStudio(input.content,input.content.studio) : input.content;
         if(current.content.studio && input.content.studio){
           for(const field of ['heading','body','ctaLabel','ctaUrl'] as const)
             requireCondition(input.content[field]===current.content[field]||input.content[field]===content[field],422,'studio_projection','Edit headings, text and buttons in the Studio document.');
         }
-        await checkImages(sql, actor, current.brandId, content.assetIds);
+        if(content.importedHtml !== undefined){
+          await checkImportedHtmlAssets(sql, actor, current.brandId, content.importedHtml);
+        } else {
+          await checkImages(sql, actor, current.brandId, content.assetIds);
+        }
         const result = await sql.query<CampaignRow>('UPDATE campaigns SET content=$1,version=version+1,updated_at=now() WHERE id=$2 AND version=$3 RETURNING *', [JSON.stringify(content), input.id, input.expectedVersion]);
         requireCondition(result.rows[0], 409, 'version_conflict', 'This draft changed. Reload before saving.');
         await audienceBrand(sql,actor,current.brandId);
-        await invalidateStudioReviews(sql,current.id,result.rows[0].version,!content.studio);
+        await invalidateStudioReviews(sql,current.id,result.rows[0].version,!content.studio && !content.importedHtml);
         return campaignView(result.rows[0]);
       }
       case 'campaign.preflight': {
@@ -429,10 +580,14 @@ export class CommandService {
           const issue=studioProblem(current.content.studio);
           requireCondition(!issue,422,'studio_unsupported',issue??'This saved Studio format is unsupported.');
         }
-        const images = await sql.query<AssetRow>('SELECT name,mime,bytes,id FROM assets WHERE brand_id=$1 AND id=ANY($2::uuid[])', [current.brandId, current.content.assetIds]);
+        if(current.content.importedHtml!==undefined){
+          const issue=importedHtmlProblem(current.content.importedHtml);
+          requireCondition(!issue,422,'imported_html_unsupported',issue??'This saved HTML draft format is unsupported.');
+        }
+        const images = await sql.query<AssetRow>('SELECT name,mime,bytes,sha256,id FROM assets WHERE brand_id=$1 AND id=ANY($2::uuid[])', [current.brandId, current.content.assetIds]);
         const ordered = current.content.assetIds.map(id => images.rows.find(i => i.id === id));
         requireCondition(ordered.every(Boolean), 422, 'image_unavailable', 'A selected image is unavailable.');
-        return renderPreview(current, ordered as AssetRow[]);
+        return renderPreview(current, ordered as AssetRow[], { target: 'preview' });
       }
       case 'asset.list': {
         const input = commands[name].schema.parse(raw);

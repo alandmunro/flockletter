@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { convertNewsletter, newsletterSourceBytes } from '../shared/newsletter-import.js';
 import { readNewsletterPackage, newsletterArchiveBytes } from '../shared/newsletter-package.js';
+import { IMPORTED_HTML_SOURCE_BYTES, utf8ByteLength } from '../shared/imported-html.js';
 import {
   limits,
   type AssetSummary,
@@ -11,11 +12,13 @@ import {
 import type { CustomerSenderProfile } from '../shared/customer-delivery.js';
 import type { StudioBlock } from '../shared/studio.js';
 import { base64, operationKey, type Api } from './api.js';
+import { CampaignPreview } from './CampaignPreview.js';
 import { BlockPreview, BrandImage } from './studio/BlockPreview.js';
 import { useBrandImages } from './useBrandImages.js';
 import './newsletter-import.css';
 
 type Format = 'markdown' | 'html';
+type ImportMode = 'preserve-html' | 'studio';
 type Converted = ReturnType<typeof convertNewsletter>;
 type Photo = Extract<Converted['blocks'][number], { type: 'photo' }>;
 type LocalPhoto = { file: File; path: string; key: string; asset?: AssetSummary; notice?: string };
@@ -25,8 +28,38 @@ type Props = {
   drafts: Campaign[];
   open: (campaign: Campaign) => void;
   cancel: () => void;
+  initialMode?: ImportMode;
+  initialReplace?: Campaign;
 };
 type Reviewed = { digest: string; content: CampaignContent };
+type HtmlPhotoSummary = {
+  marker: string;
+  alt: string;
+  mime: string;
+  width: number;
+  height: number;
+  size: number;
+  sha256: string;
+  placements: number;
+  suggestedName: string;
+};
+type HtmlReviewed = {
+  digest: string;
+  previewHtml: string;
+  previewText: string;
+  metadata: { title: string; subject: string; preheader: string; fromName: string; replyTo: string };
+  suggestions: { title?: string; subject?: string; preheader?: string; replyTo?: string };
+  photos: HtmlPhotoSummary[];
+  photoCount: number;
+  placementCount: number;
+  tableCount: number;
+  canonicalBytes: number;
+  sanitizerVersion: string;
+  originalFilename: string;
+  originalSha256: string;
+  warnings: Array<{ code: string; location: string; message: string }>;
+  unsubscribe: { mode: 'inline' | 'append'; notice: string };
+};
 type UploadResult = {
   itemKey: string;
   ok: boolean;
@@ -81,19 +114,32 @@ function LocalThumbnail({ file, alt }: { file: File; alt: string }) {
   return url ? <img className="import-thumb" src={url} alt={alt} /> : null;
 }
 
-export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
+export function NewsletterImport({
+  api,
+  brand,
+  drafts,
+  open,
+  cancel,
+  initialMode = 'preserve-html',
+  initialReplace,
+}: Props) {
+  const [importMode, setImportMode] = useState<ImportMode>(initialMode);
   const [source, setSource] = useState(''),
-    [format, setFormat] = useState<Format>('markdown');
-  const [stage, setStage] = useState<'source' | 'map' | 'review'>('source');
+    [format, setFormat] = useState<Format>('markdown'),
+    [htmlFilename, setHtmlFilename] = useState('newsletter.html');
+  const [stage, setStage] = useState<'source' | 'map' | 'review' | 'html-review'>('source');
   const [files, setFiles] = useState<LocalPhoto[]>([]),
     [choices, setChoices] = useState<Record<string, string>>({});
   const [buttons, setButtons] = useState<string[]>([]),
     [acceptMetadata, setAcceptMetadata] = useState(false);
   const [metadata, setMetadata] = useState({ title: '', subject: '', preheader: '' });
+  const [htmlMeta, setHtmlMeta] = useState({ title: '', subject: '', preheader: '', fromName: '', replyTo: '' });
+  const [htmlReview, setHtmlReview] = useState<HtmlReviewed | null>(null);
+  const [htmlReviewedKey, setHtmlReviewedKey] = useState('');
   const [sender, setSender] = useState<CustomerSenderProfile | null>(null),
     [useSender, setUseSender] = useState(false),
     [senderStatus, setSenderStatus] = useState('');
-  const [replaceId, setReplaceId] = useState(''),
+  const [replaceId, setReplaceId] = useState(initialReplace?.id ?? ''),
     [ack, setAck] = useState(false);
   const [review, setReview] = useState<Reviewed | null>(null),
     [error, setError] = useState(''),
@@ -110,6 +156,7 @@ export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
   const uploadKeys = useRef(new Map<string, string>());
   const commit = useRef<{ input: Record<string, unknown>; operationKey: string } | null>(null);
   const priorCommit = useRef<{ digest: string; key: string } | null>(null);
+  const htmlCommitKey = useRef<{ digest: string; key: string } | null>(null);
 
   useEffect(() => {
     alive.current = true;
@@ -135,7 +182,7 @@ export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
   }, [api, brand.id]);
 
   const conversion = useMemo(() => {
-    if (stage === 'source') return null;
+    if (stage === 'source' || stage === 'html-review') return null;
     try {
       return { value: convertNewsletter({ source, format, acceptMetadata, buttonLinks: buttons }) };
     } catch (e) {
@@ -147,7 +194,9 @@ export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
   const choice = (p: Photo) => choices[p.key] ?? matchPhoto(p.source, files);
   const unresolved = photos.filter((p) => !choice(p));
   const docDrafts = drafts.filter((d) => d.brandId === brand.id);
-  const replacement = docDrafts.find((d) => d.id === replaceId);
+  const replacement = initialReplace ?? docDrafts.find((d) => d.id === replaceId);
+  const currentHtmlKey = JSON.stringify({ ...htmlMeta, replaceId: replacement?.id ?? '' });
+  const htmlDirty = Boolean(htmlReview) && currentHtmlKey !== htmlReviewedKey;
 
   async function perform(action: () => Promise<void>) {
     if (request.current) return;
@@ -171,14 +220,81 @@ export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
     setMetadata({ title: '', subject: '', preheader: '' });
     setAck(false);
     setReview(null);
+    setHtmlReview(null);
+    setHtmlReviewedKey('');
     setError('');
+  }
+
+  async function runHtmlPreview(
+    htmlSource: string,
+    filename: string,
+    overrideMeta?: { title: string; subject: string; preheader: string; fromName: string; replyTo: string },
+    targetDraft?: Campaign,
+  ) {
+    const activeTarget = targetDraft ?? replacement;
+    const payload = {
+      brandId: brand.id,
+      source: htmlSource,
+      filename,
+      ...(overrideMeta ? overrideMeta : {}),
+      ...(activeTarget ? { replace: { id: activeTarget.id, expectedVersion: activeTarget.version } } : {}),
+    };
+    const verified = await api.call<HtmlReviewed>('campaign.previewHtmlImport', payload);
+    if (!alive.current) return;
+    setHtmlReview(verified);
+    setHtmlMeta(verified.metadata);
+    setHtmlReviewedKey(JSON.stringify({ ...verified.metadata, replaceId: activeTarget?.id ?? '' }));
+    const key = htmlCommitKey.current?.digest === verified.digest ? htmlCommitKey.current.key : operationKey();
+    htmlCommitKey.current = { digest: verified.digest, key };
+    setStage('html-review');
+  }
+
+  async function saveHtmlDraft() {
+    if (!htmlReview || !htmlMeta.title.trim()) {
+      throw Error('Enter a draft title before saving.');
+    }
+    const key = htmlCommitKey.current?.digest === htmlReview.digest ? htmlCommitKey.current.key : operationKey();
+    htmlCommitKey.current = { digest: htmlReview.digest, key };
+    const draft = await api.call<Campaign>('campaign.commitHtmlImport', {
+      brandId: brand.id,
+      source,
+      filename: htmlReview.originalFilename,
+      ...htmlMeta,
+      ...(replacement ? { replace: { id: replacement.id, expectedVersion: replacement.version } } : {}),
+      digest: htmlReview.digest,
+      operationKey: key,
+    });
+    if (alive.current) open(draft);
   }
 
   async function readDocument(file: File) {
     if (file.size > newsletterArchiveBytes) throw Error('Choose a newsletter package of 21 MiB or less.');
     const isZip = /\.zip$/i.test(file.name);
-    if (!isZip && (!/\.(?:md|markdown|html?)$/i.test(file.name) || file.size > newsletterSourceBytes))
-      throw Error('Choose a Markdown or HTML file up to 64 KiB, or a newsletter ZIP.');
+    const isHtml = /\.html?$/i.test(file.name);
+    const isMarkdown = /\.(?:md|markdown)$/i.test(file.name);
+    if (!isZip && !isHtml && !isMarkdown) {
+      throw Error('Choose an HTML file (up to 2 MiB), a Markdown file (up to 64 KiB), or a newsletter ZIP.');
+    }
+    if (isHtml && (importMode === 'preserve-html' || file.size > newsletterSourceBytes)) {
+      if (file.size > IMPORTED_HTML_SOURCE_BYTES) {
+        throw Error('HTML file exceeds the 2 MiB limit. Reduce embedded image sizes before importing.');
+      }
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+      if (utf8ByteLength(text) > IMPORTED_HTML_SOURCE_BYTES) {
+        throw Error('HTML source exceeds the 2 MiB UTF-8 limit.');
+      }
+      if (!alive.current) return;
+      setImportMode('preserve-html');
+      setSource(text);
+      setFormat('html');
+      setHtmlFilename(file.name);
+      resetReview();
+      await runHtmlPreview(text, file.name, undefined, replacement);
+      return;
+    }
+    if (!isZip && file.size > newsletterSourceBytes) {
+      throw Error('Editable Studio import accepts Markdown or HTML files up to 64 KiB, or a newsletter ZIP. Switch to Preserve HTML design for complete HTML emails.');
+    }
     let text: string,
       kind: Format,
       local: LocalPhoto[] = [];
@@ -193,9 +309,10 @@ export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
       }));
     } else {
       text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-      kind = /\.html?$/i.test(file.name) ? 'html' : 'markdown';
+      kind = isHtml ? 'html' : 'markdown';
     }
     if (!alive.current) return;
+    setImportMode('studio');
     setSource(text);
     setFormat(kind);
     if (isZip) setFiles(local);
@@ -337,10 +454,30 @@ export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
         {stage === 'source' && (
           <>
             <label className="field">
+              Import mode
+              <select
+                value={importMode}
+                onChange={(e) => {
+                  const next = e.target.value as ImportMode;
+                  setImportMode(next);
+                  if (next === 'preserve-html') setFormat('html');
+                  resetReview();
+                }}
+              >
+                <option value="preserve-html">Preserve HTML design</option>
+                <option value="studio">Editable Studio draft</option>
+              </select>
+            </label>
+            <p className="help">
+              {importMode === 'preserve-html'
+                ? 'Preserves complete HTML email tables, supported CSS, and automatically extracts embedded photos up to 2 MiB.'
+                : 'Converts Markdown, simple HTML (up to 64 KiB), or a newsletter ZIP into editable Studio blocks.'}
+            </p>
+            <label className="field">
               Newsletter file
               <input
                 type="file"
-                accept=".md,.markdown,.html,.htm,.zip"
+                accept=".html,.htm,.md,.markdown,.zip"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) void perform(() => readDocument(f));
@@ -349,27 +486,33 @@ export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
               />
             </label>
             <p className="help">
-              Choose Markdown, HTML, or a ZIP with newsletter.md or newsletter.html and an images folder.
+              Choose an HTML email file directly (Preserve HTML design), Markdown, or a ZIP with newsletter.md or newsletter.html and an images folder.
             </p>
-            <label className="field">
-              Source format
-              <select
-                value={format}
-                onChange={(e) => {
-                  resetReview();
-                  setFormat(e.target.value as Format);
-                }}
-              >
-                <option value="markdown">Markdown</option>
-                <option value="html">HTML</option>
-              </select>
-            </label>
+            {importMode === 'studio' && (
+              <label className="field">
+                Source format
+                <select
+                  value={format}
+                  onChange={(e) => {
+                    resetReview();
+                    setFormat(e.target.value as Format);
+                  }}
+                >
+                  <option value="markdown">Markdown</option>
+                  <option value="html">HTML</option>
+                </select>
+              </label>
+            )}
             <label className="field">
               Newsletter source
               <textarea
                 rows={9}
                 value={source}
-                placeholder="Paste Markdown or formatted newsletter content"
+                placeholder={
+                  importMode === 'preserve-html'
+                    ? 'Choose an HTML file above or paste complete HTML email markup'
+                    : 'Paste Markdown or formatted newsletter content'
+                }
                 onChange={(e) => {
                   resetReview();
                   setSource(e.target.value);
@@ -389,12 +532,12 @@ export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
                   resetReview();
                   setSource(html);
                   setFormat('html');
-                  addPhotos(Array.from(e.clipboardData.files));
+                  if (importMode === 'studio') addPhotos(Array.from(e.clipboardData.files));
                 }}
               />
             </label>
-            {pickPhotos}
-            {!!files.length && (
+            {importMode === 'studio' && pickPhotos}
+            {importMode === 'studio' && !!files.length && (
               <ul>
                 {files.map((f) => (
                   <li key={f.key}>
@@ -414,9 +557,166 @@ export function NewsletterImport({ api, brand, drafts, open, cancel }: Props) {
               <button
                 className="btn"
                 disabled={!source.trim()}
-                onClick={() => void perform(async () => inspect())}
+                onClick={() =>
+                  void perform(async () => {
+                    if (importMode === 'preserve-html') {
+                      await runHtmlPreview(source, htmlFilename, undefined, replacement);
+                    } else {
+                      inspect();
+                    }
+                  })
+                }
               >
                 Review import
+              </button>
+              <button className="btn secondary" onClick={cancel}>
+                Cancel
+              </button>
+            </div>
+          </>
+        )}
+        {stage === 'html-review' && htmlReview && (
+          <>
+            <p className="badge">Preserve HTML design</p>
+            <p className="help">
+              File · {htmlReview.originalFilename} · {htmlReview.tableCount} tables preserved ·{' '}
+              {Math.max(1, Math.round(htmlReview.canonicalBytes / 1024))} KiB sanitized HTML
+            </p>
+            <p className="notice" role="status">
+              <strong>
+                {htmlReview.photoCount} embedded photo{htmlReview.photoCount === 1 ? '' : 's'} detected
+              </strong>
+              {htmlReview.photoCount > 0
+                ? ' — extracted automatically; no manual photo matching is needed.'
+                : ' — no embedded photos in this HTML file.'}
+            </p>
+            {htmlReview.photos.length > 0 && (
+              <ul>
+                {htmlReview.photos.map((photo) => (
+                  <li key={photo.marker}>
+                    {photo.alt || photo.suggestedName} · {photo.width} × {photo.height} ·{' '}
+                    {Math.round(photo.size / 1024)} KiB
+                    {photo.placements > 1 ? ` · ${photo.placements} placements` : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="notice">{htmlReview.unsubscribe.notice}</p>
+            {htmlReview.suggestions.replyTo && (
+              <p className="help">
+                Detected reply-to · {htmlReview.suggestions.replyTo} (separated from subject; your verified brand
+                sender configuration still governs actual delivery).
+              </p>
+            )}
+            {sender && (
+              <p className="help">
+                Configured brand sender · {sender.fromName} &lt;{sender.fromEmail}&gt; · reply to {sender.replyTo}{' '}
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() =>
+                    setHtmlMeta((m) => ({
+                      ...m,
+                      fromName: sender.fromName,
+                      replyTo: sender.replyTo,
+                    }))
+                  }
+                >
+                  Use configured brand sender
+                </button>
+              </p>
+            )}
+            {senderStatus && <p className="help">{senderStatus}</p>}
+            {(['title', 'subject', 'preheader', 'fromName', 'replyTo'] as const).map((key) => (
+              <label key={key} className="field">
+                {
+                  {
+                    title: 'Draft title',
+                    subject: 'Email subject',
+                    preheader: 'Preheader',
+                    fromName: 'From name',
+                    replyTo: 'Reply-to',
+                  }[key]
+                }
+                <input
+                  value={htmlMeta[key]}
+                  required={key === 'title'}
+                  type={key === 'replyTo' ? 'email' : 'text'}
+                  maxLength={{ title: 120, subject: 150, preheader: 200, fromName: 100, replyTo: 254 }[key]}
+                  onChange={(e) => setHtmlMeta({ ...htmlMeta, [key]: e.target.value })}
+                />
+              </label>
+            ))}
+            {!!htmlReview.warnings.length && (
+              <section>
+                <h3>Sanitization changes</h3>
+                <ul>
+                  {htmlReview.warnings.map((w, i) => (
+                    <li key={i}>
+                      {w.location} · {w.message}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {!initialReplace && (
+              <label className="field">
+                Save to
+                <select value={replaceId} onChange={(e) => setReplaceId(e.target.value)}>
+                  <option value="">New draft</option>
+                  {docDrafts.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      Replace {d.content.title || 'Untitled draft'} · version {d.version}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {replacement && (
+              <p className="notice">
+                Saving will replace the content of {replacement.content.title || 'Untitled draft'}, version{' '}
+                {replacement.version}.
+              </p>
+            )}
+            <h3>Email preview</h3>
+            <CampaignPreview title="Imported HTML preview" html={htmlReview.previewHtml} />
+            <details>
+              <summary>Plain-text version</summary>
+              <pre className="token-output">{htmlReview.previewText}</pre>
+            </details>
+            {htmlDirty && (
+              <p className="help" role="status">
+                Metadata or target draft changed. Refresh preview before saving.
+              </p>
+            )}
+            <div className="actions">
+              {htmlDirty ? (
+                <button
+                  className="btn"
+                  disabled={!htmlMeta.title.trim()}
+                  onClick={() =>
+                    void perform(() => runHtmlPreview(source, htmlReview.originalFilename, htmlMeta, replacement))
+                  }
+                >
+                  Refresh preview
+                </button>
+              ) : (
+                <button
+                  className="btn"
+                  disabled={!htmlMeta.title.trim()}
+                  onClick={() => void perform(saveHtmlDraft)}
+                >
+                  {replacement ? 'Replace draft' : 'Create draft'}
+                </button>
+              )}
+              <button
+                className="btn secondary"
+                onClick={() => {
+                  setStage('source');
+                  setError('');
+                }}
+              >
+                Choose another file
               </button>
               <button className="btn secondary" onClick={cancel}>
                 Cancel

@@ -254,7 +254,7 @@ export class CustomerDelivery {
           [actor.workspaceId,input.brandId])).rows[0]?.slug
       : null;
     const signupUrl = signupSlug ? new URL('/signup/' + signupSlug, this.options.origin).href : null;
-    const preview=renderPreview(snapshot,ordered);
+    const preview=renderPreview(snapshot,ordered,{target:'delivery'});
     const message=annual?.giftUrl?attachEmailGift(preview,annual.giftUrl):preview;
     const rendered=legalFooter(message.html,message.text,profile,signupUrl),id=randomUUID();
     await sql.query(`INSERT INTO customer_deliveries(workspace_id,brand_id,id,campaign_id,version,actor_id,creator_id,mode,state,

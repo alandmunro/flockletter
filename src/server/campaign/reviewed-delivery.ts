@@ -3,6 +3,7 @@ import type { Sql } from '../db.js';
 import type { DeliveryEnvelope } from './delivery-provider.js';
 import { rehearsalRow, settleReservation, submissionBlock, type CheckOwner } from './rehearsal.js';
 import { AppError } from '../errors.js';
+import { applyRecipientUnsubscribe } from '../imported-html.js';
 import {
   buildMarketingMessageLinks,
   unsubscribeProfile,
@@ -73,20 +74,12 @@ export async function finalRecipientMessage(
     return null;
   try {
     const { bodyUrl } = await buildMarketingMessageLinks(sql, settings, { ...scope, subscriberId }, true);
-    const footer =
-      '<p style="text-align:center;font:14px Arial,sans-serif"><a href="' +
-      bodyUrl +
-      '">Unsubscribe from this newsletter</a></p>';
-    const legacy =
-      '<p style="font-size:12px;color:#69515d">Preview only. Verified sender details and unsubscribe controls are required before delivery.</p></main></body></html>';
-    const html = message.html.endsWith(legacy)
-      ? message.html.slice(0, -legacy.length) + footer + '</main></body></html>'
-      : message.html.replace(/<\/body><\/html>$/i, footer + '</body></html>');
-    if (html === message.html) return null;
+    const applied = applyRecipientUnsubscribe(message.html, message.text, bodyUrl);
+    if (!applied) return null;
     return {
       ...message,
-      html,
-      text: message.text + '\n\nUnsubscribe from this newsletter: ' + bodyUrl,
+      html: applied.html,
+      text: applied.text,
       unsubscribe: { url: bodyUrl },
     };
   } catch (error) {

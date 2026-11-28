@@ -244,7 +244,10 @@ export async function reviewRehearsal(
     'image_unavailable',
     'Review the campaign images before capture.',
   );
-  const rendered = renderPreview(draft, images as typeof assets);
+  const rendered = renderPreview(draft, images as typeof assets, {
+    target: 'delivery',
+    keepUnsubscribeSlot: Boolean(profile),
+  });
   await sql.query(
     `INSERT INTO campaign_rehearsals(workspace_id,brand_id,id,campaign_id,version,content,creator_id,actor_id,
     audience,access_revision,selected,excluded,due_at,period,render_html,render_text,segment_id,segment_name,transport,provider_binding) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,

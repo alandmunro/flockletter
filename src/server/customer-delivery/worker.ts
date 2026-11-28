@@ -5,6 +5,7 @@ import {sameTestDay,testRecipient} from './test-send.js';
 import { randomUUID } from 'node:crypto';
 import type { Database,Sql } from '../db.js';
 import { digest } from '../content.js';
+import { applyRecipientUnsubscribe } from '../imported-html.js';
 import { attachEmailGift, giftDeliveryAllowed, reviewedCampaignGift } from '../workspace-gifts/delivery.js';
 import { AppError, requireCondition } from '../errors.js';
 import { suppress } from '../subscribers/intake.js';
@@ -205,12 +206,9 @@ export class CustomerDeliveryWorker {
       const prior=(await sql.query<{envelope:StoredEnvelope}>('SELECT envelope FROM customer_delivery_payloads WHERE recipient_id=$1',[p.id])).rows[0];
       if(!prior) {
         const {url,preferencesUrl}=await this.options.optOut(sql,workspace,row.brand_id,p.subscriber_id,this.options.origin);
-        const preferences = preferencesUrl ? '<a href="' + preferencesUrl + '">Manage preferences</a> · ' : '';
-        const footer='<p style="text-align:center;font:14px Arial,sans-serif">'+preferences+'<a href="'+url+'">Unsubscribe from this newsletter</a></p>';
-        const final:StoredEnvelope={to:email,subject:original.subject,
-          html:original.html.replace(/<\/body><\/html>$/i,footer+'</body></html>'),
-          text:original.text+(preferencesUrl?'\n\nManage preferences: '+preferencesUrl:'')+'\n\nUnsubscribe from this newsletter: '+url,unsubscribe:{url}};
-        requireCondition(final.html!==original.html,422,'message_invalid','The reviewed message cannot include its required footer.');
+        const applied=applyRecipientUnsubscribe(original.html,original.text,url,preferencesUrl);
+        requireCondition(applied,422,'message_invalid','The reviewed message cannot include its required footer.');
+        const final:StoredEnvelope={to:email,subject:original.subject,html:applied.html,text:applied.text,unsubscribe:{url}};
         const checksum=messageDigest(final);
         await sql.query('INSERT INTO customer_delivery_payloads(workspace_id,brand_id,delivery_id,recipient_id,envelope,message_digest) VALUES($1,$2,$3,$4,$5,$6)',
           [workspace,row.brand_id,row.id,p.id,JSON.stringify(final),checksum]);

@@ -41,7 +41,7 @@
   width: 375px;
 }
 .campaign-preview .preview-desktop {
-  width: 620px;
+  width: 680px;
 }
 .studio-upload summary {cursor:pointer;font-weight:650;color:var(--wine)}
 .studio-upload[open] summary {margin-bottom:1rem}
