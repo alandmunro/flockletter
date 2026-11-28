@@ -182,7 +182,7 @@ describe('Preserve HTML design analysis, sanitization, and photo extraction', ()
     expect(personalized!.html).toContain(`href="${url}"`);
     expect(personalized!.html).not.toContain(IMPORTED_HTML_UNSUBSCRIBE_MARKER);
     expect(personalized!.html).not.toContain('Unsubscribe from this newsletter');
-    expect(personalized!.html.match(new RegExp(url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))).toHaveLength(1);
+    expect(personalized!.html.split(url).length - 1).toBe(1);
     expect(personalized!.text).toContain(`Unsubscribe: ${url}`);
     expect(personalized!.text).not.toContain(IMPORTED_HTML_UNSUBSCRIBE_TEXT_MARKER);
   });
