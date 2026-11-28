@@ -9,6 +9,7 @@ import { rateLimit } from 'express-rate-limit';
 import { ZodError } from 'zod';
 import path from 'node:path';
 import { isCommand, commands, plans } from '../shared/contracts.js';
+import { IMPORTED_HTML_CAMPAIGN_ENVELOPE_BYTES, IMPORTED_HTML_IMPORT_ENVELOPE_BYTES } from '../shared/imported-html.js';
 import { importLimits } from '../shared/import-preview.js';
 import { AppError } from './errors.js';
 import { configurationGaps, type Config } from './config.js';
@@ -167,7 +168,14 @@ export function createApp(config: Config, service?: CommandService, auth?: Authe
     }
     // Base64 CSV payload plus the bounded metadata fields and their JSON encoding.
     const csvRequestBytes = 4 * Math.ceil(importLimits.bytes / 3) + 8192;
-    const limit = name==='asset.uploadBatch' ? '29mb' : (name==='campaign.previewImport'||name==='campaign.commitImport') ? '640kb' : (name==='audience.previewImport'||name==='audience.applyPracticeImport'||name==='audienceOnboarding.import'||name==='audienceOnboarding.queueImport') ? csvRequestBytes : (name==='campaign.create'||name==='campaign.update') ? '160kb' : name.startsWith('audience.') ? '4kb' : '64kb';
+    const limit =
+      name === 'asset.uploadBatch' ? '29mb'
+      : (name === 'campaign.previewHtmlImport' || name === 'campaign.commitHtmlImport') ? IMPORTED_HTML_IMPORT_ENVELOPE_BYTES
+      : (name === 'campaign.previewImport' || name === 'campaign.commitImport') ? '640kb'
+      : (name === 'audience.previewImport' || name === 'audience.applyPracticeImport' || name === 'audienceOnboarding.import' || name === 'audienceOnboarding.queueImport') ? csvRequestBytes
+      : (name === 'campaign.create' || name === 'campaign.update') ? IMPORTED_HTML_CAMPAIGN_ENVELOPE_BYTES
+      : name.startsWith('audience.') ? '4kb'
+      : '64kb';
     express.json({ limit, strict: true })(req, res, error => {
       if (error) return next(error);
       const via = actor.kind === 'connection' && req.get('x-flockletter-interface') === 'mcp' ? 'mcp' : actor.kind === 'session' ? 'ui' : 'api';

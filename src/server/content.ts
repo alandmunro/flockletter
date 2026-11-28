@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { limits, type Campaign, type Gap } from '../shared/contracts.js';
 import { AppError } from './errors.js';
 import {renderStudio,studioContentGaps} from './studio-render.js';
+import { importedHtmlContentGaps, renderImportedHtmlCampaign } from './imported-html.js';
 import { renderAuthoringLayout } from '../shared/authoring-layout.js';
 import { staticSvg } from './svg-import.js';
 
@@ -23,6 +24,7 @@ export function contentGaps(campaign: Campaign): Gap[] {
   if (!c.fromName) add('from_name_missing', 'Add a sender name', 'Use the business or brand name readers recognize.');
   if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(c.replyTo)) add('reply_to_invalid', 'Add a valid reply address', 'Replies need a monitored email address.');
   if(c.studio!==undefined)return [...gaps,...studioContentGaps(c.studio)];
+  if(c.importedHtml!==undefined)return [...gaps,...importedHtmlContentGaps(c.importedHtml)];
   if (!c.heading || !c.body.trim()) add('message_incomplete', 'Add a heading and message', 'The email needs a readable heading and message.');
   if (Boolean(c.ctaLabel) !== Boolean(c.ctaUrl)) add('link_incomplete', 'Complete the button', 'Supply both a button label and an HTTPS link, or leave both empty.');
   if (c.ctaUrl && !safeLink(c.ctaUrl)) add('link_invalid', 'Use a public HTTPS link', 'Private addresses, credentials, custom ports and unsafe link types are not supported.');
@@ -41,14 +43,21 @@ export function preflight(campaign: Campaign) {
   const gaps = [...content, ...deliveryGaps()];
   return { campaignId: campaign.id, version: campaign.version, canSend: false as const, contentReady: content.length === 0, gaps };
 }
-type PreviewImage = {name:string;mime:string;bytes:Buffer}|{name:string;sha256:string};
+type PreviewImage = {name:string;mime:string;bytes:Buffer;sha256?:string}|{name:string;sha256:string};
 function previewSource(image:PreviewImage) {
   if ('bytes' in image) return `data:${image.mime};base64,${image.bytes.toString('base64')}`;
   if (!/^[a-f0-9]{64}$/.test(image.sha256)) throw new Error('Invalid stored image digest.');
   return 'cid:'+image.sha256;
 }
-export function renderPreview(campaign: Campaign, images: PreviewImage[]) {
+export function renderPreview(
+  campaign: Campaign,
+  images: PreviewImage[],
+  options: { target?: 'preview' | 'delivery'; keepUnsubscribeSlot?: boolean } = {},
+) {
   const c = campaign.content;
+  if(c.importedHtml!==undefined){
+    return renderImportedHtmlCampaign(campaign, c.importedHtml, images, options);
+  }
   if(c.studio!==undefined){
     const pictures=new Map(c.assetIds.flatMap((id,i)=>images[i] ? [[id,{src:previewSource(images[i]!),name:images[i]!.name}] as const] : []));
     return renderStudio(campaign,c.studio,pictures);

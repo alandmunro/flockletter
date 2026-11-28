@@ -96,7 +96,7 @@ export async function reviewCampaignGifts(sql: Sql, actor: Actor, row: DeliveryR
     409, 'gift_review_required', 'Choose a new campaign review in the configured gift delivery mode.');
   const c = row.content;
   requireCondition(c.body === giftGreetingBody && c.subject === giftGreetingSubject && c.heading === giftGreetingSubject &&
-    !c.studio && !c.preheader && !c.ctaUrl && !c.ctaLabel && !c.assetIds.length,
+    !c.studio && !c.importedHtml && !c.preheader && !c.ctaUrl && !c.ctaLabel && !c.assetIds.length,
     409, 'gift_copy_required', 'Review the thank-you gift wording before attaching offers.');
   const result=await campaignGiftBindings(sql,row,campaignId,origin,policy);
   await sql.query('INSERT INTO operations(workspace_id,actor_id,operation_key,request_hash,result) VALUES($1,$2,$3,$4,$5)',
