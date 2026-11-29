@@ -109,7 +109,7 @@ export async function updateSegmentMembers(
   requireCondition(!segment.subscriber_selectable, 409, 'subscriber_managed_group', 'Subscribers manage this group in their preferences.');
   const contacts = (
     await sql.query<{ id: string; email_normalized: string }>(
-      'SELECT id,email_normalized FROM subscribers WHERE workspace_id=$1 AND brand_id=$2 AND email_normalized=ANY($3::text[])',
+      'SELECT id,email_normalized FROM subscribers WHERE workspace_id=$1 AND brand_id=$2 AND removed_at IS NULL AND email_normalized=ANY($3::text[])',
       [workspace, brand, [...new Set(emails)]],
     )
   ).rows;

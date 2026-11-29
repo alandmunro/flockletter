@@ -489,7 +489,7 @@ export class Texting {
    * for names and dates too (D4).
    */
   async recordSignup(sql: Sql, w: string, brandId: string, subscriberId: string | null, input: { phone?: string; smsConsent?: boolean; wordingShown?: string; firstName?: string; lastName?: string; birthday?: { month: number; day: number }; anniversary?: { month: number; day: number; year?: number } }):
-    Promise<{ text: 'confirmation_sent' | 'needs_start' | 'already_subscribed' | 'none'; contactId: string | null }> {
+    Promise<{ text: 'confirmation_sent' | 'needs_start' | 'already_subscribed' | 'none' | 'removed'; contactId: string | null }> {
     if (this.options.mode === 'off') return { text: 'none', contactId: null };
     const fields = await this.profile(sql);
     if (!fields) return { text: 'none', contactId: null };
@@ -497,6 +497,9 @@ export class Texting {
     requireCondition(!input.phone || !fields.phone_field || phone, 422, 'invalid_phone', 'Enter a valid US mobile number, or leave it blank.');
     let contactId: string | null = null;
     if (phone) {
+      if (!subscriberId && (await sql.query(`SELECT FROM sms_contacts WHERE phone_e164=$1 AND $2::uuid=ANY(removed_from_brands)`, [phone, brandId])).rowCount) {
+        return { text: 'removed', contactId: null };
+      }
       contactId = (await this.upsertContact(sql, w, phone, { brandId })).id;
       if (subscriberId) await linkPhone(sql, w, brandId, subscriberId, contactId);
     }

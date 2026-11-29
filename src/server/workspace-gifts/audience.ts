@@ -43,11 +43,12 @@ export async function eligibleGiftRecipients(
       FROM scope JOIN company_brands cb USING(workspace_id,brand_id)
       JOIN sms_consents x USING(workspace_id,company_id)
       JOIN sms_contacts c ON (c.workspace_id,c.id)=(x.workspace_id,x.contact_id)
+      WHERE NOT ($2=ANY(c.removed_from_brands))
     ), people AS (
       SELECT s.id,s.created_at,l.contact_id,NULLIF(trim(concat_ws(' ',s.first_name,s.last_name)),'') AS name,
         CASE WHEN s.state='confirmed' THEN s.email_normalized END AS email,p.phone
       FROM subscribers s JOIN scope USING(workspace_id,brand_id)
-      LEFT JOIN links l ON l.subscriber_id=s.id LEFT JOIN phones p ON p.id=l.contact_id
+      LEFT JOIN links l ON l.subscriber_id=s.id LEFT JOIN phones p ON p.id=l.contact_id WHERE s.removed_at IS NULL
       UNION ALL
       SELECT p.id,NULL,p.id,coalesce(NULLIF(trim(concat_ws(' ',p.first_name,p.last_name)),''),p.name),NULL,p.phone
       FROM phones p CROSS JOIN scope b

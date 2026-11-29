@@ -3,6 +3,10 @@
 **Scope:** Read-only reporting. Captured checks do not establish live provider delivery.
 **Requirements:** FL-CAM-007, FL-API-001/003, FL-OPS-006.
 
+## Clean up the mailing list after a campaign
+
+Open **Campaign results**, choose a brand and a campaign delivery, then select **Only currently suppressed contacts**. Each row shows the feedback from the selected delivery and the address’s current email status. A hard bounce, spam complaint, or unsubscribe qualifies for cleanup. Choose **Remove from contacts** on the address and confirm. The recipient remains in the campaign’s historical totals. This view requires a current owner session.
+
 ## Shared operation
 The new canonical `delivery.outcomes` (MCP `delivery_outcomes`) is a read-only function. It uses the existing `campaign:send+read` owner-issued grant and adheres to existing brand restrictions. The owner browser uses the same function for access.
 

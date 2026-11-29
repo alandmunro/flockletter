@@ -8,7 +8,7 @@ async function exportRevision(sql: Sql, brandId: string) {
   // opaque IDs and row versions, and stop scanning as soon as the brand is over its cap.
   const { rows } = await sql.query<{ total: number; revision: string }>(
     `
-    WITH bounded AS (SELECT id::text AS id, xmin::text AS version FROM subscribers WHERE brand_id=$1 LIMIT $2),
+    WITH bounded AS (SELECT id::text AS id, xmin::text AS version FROM subscribers WHERE brand_id=$1 AND removed_at IS NULL LIMIT $2),
     -- Phones, text consent, dates and phone links appear in the export too (FL-AUD-020).
     people AS (
       SELECT 'c' || id, xmin::text FROM sms_contacts

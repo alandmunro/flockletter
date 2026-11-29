@@ -8,7 +8,7 @@ import type {
 import type { Sql } from '../db.js';
 import { requireCondition } from '../errors.js';
 import { suppress } from './intake.js';
-import { listPeople, personRow, personTexting, personView, sharedWith, signupFields, type PeopleQuery } from './people.js';
+import { listPeople, personRow, personTexting, personView, sharedWith, signupFields, setDate, stopTexts, type PeopleActor, type PeopleQuery } from './people.js';
 
 type EventRow = {
   id: string;
@@ -24,7 +24,7 @@ type EventRow = {
 // Callers verify brand ownership and set app.intake_brand_id inside the same workspace transaction.
 export async function audienceSummary(sql: Sql): Promise<AudienceSummary> {
   const { rows } = await sql.query<{ state: SubscriberState; count: string }>(
-    'SELECT state,count(*) AS count FROM subscribers GROUP BY state',
+    'SELECT state,count(*) AS count FROM subscribers WHERE removed_at IS NULL GROUP BY state',
   );
   const counts: AudienceSummary = {
     total: 0,
@@ -125,4 +125,26 @@ export async function unsubscribeContact(
     await suppress(sql, id, evidence?.id ?? null, 'unsubscribed', source);
   }
   return { id, suppressed: true };
+}
+
+/** Keep the identity for suppression, historical campaign receipts and late feedback. */
+export async function removeContact(sql: Sql, workspace: string, brand: string, id: string,
+  kind: 'subscriber' | 'phone', actor: PeopleActor) {
+  const person = await personRow(sql, brand, id);
+  requireCondition(person.kind === kind, 409, 'contact_changed', 'Reopen the contact before removing it.');
+  if (kind === 'subscriber') {
+    await unsubscribeContact(sql, id);
+    await sql.query(`UPDATE customer_audience_confirmations SET state='cancelled',consumed_at=coalesce(consumed_at,now())
+      WHERE subscriber_id=$1 AND state IN ('queued','captured') AND attempts=0`, [id]);
+    await sql.query('UPDATE subscribers SET removed_at=now(), first_name=NULL, last_name=NULL, updated_at=now() WHERE id=$1', [id]);
+    await sql.query('DELETE FROM audience_segment_members WHERE brand_id=$1 AND subscriber_id=$2', [brand, id]);
+  } else {
+    if (person.company_id && (await sql.query(`SELECT FROM sms_consents WHERE contact_id=$1 AND company_id=$2
+      AND state IN ('opted_in','pending_confirmation','pending_reenrollment') FOR UPDATE`, [id, person.company_id])).rowCount)
+      await stopTexts(sql, workspace, brand, id, actor);
+    await sql.query('UPDATE sms_contacts SET removed_from_brands=array_append(removed_from_brands,$1::uuid), updated_at=now() WHERE id=$2', [brand, id]);
+  }
+  const target = {subscriber: kind === 'subscriber' ? id : null, contact: person.contact_id};
+  for (const type of ['birthday','anniversary'] as const) await setDate(sql, workspace, brand, target, type, null, '');
+  return {id, removed: true};
 }

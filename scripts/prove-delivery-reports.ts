@@ -105,7 +105,12 @@ try {
       const currentBrandId = data.brands[0]?.id;
       if (!currentBrandId) throw new Error('Workspace has no brands');
 
-      if (index === 0) brandId = currentBrandId;
+      if (index === 0) {
+        brandId = currentBrandId;
+        await service.execute('customerBilling.startTrial', {operationKey:randomUUID(),plan:'starter',simulatedCardConfirmed:true}, actor);
+        await service.execute('delivery.saveSender', {operationKey:randomUUID(),brandId,fromName:'Trail',fromEmail:'news@trail.example.com',
+          replyTo:'hello@trail.example.com',organization:'Synthetic Trail Shop',postalAddress:'123 Synthetic Lane, Denver CO 80202'}, actor);
+      }
       else assert.equal(currentBrandId, brandId);
 
       server.on(

@@ -1,3 +1,4 @@
+import { RemoveAudienceContact } from './RemoveAudienceContact.js';
 import { DateAutomationPanel } from './DateAutomationPanel.js';
 import {Segments} from './Segments.js';
 import {AudienceOnboarding} from './AudienceOnboarding.js';
@@ -550,9 +551,13 @@ function ContactRecord({
                   <dt>Added</dt>
                   <dd>{new Date(contact.createdAt).toLocaleString()}</dd>
                 </dl>
-                <button className="btn secondary" disabled={busy} onClick={() => { setNotice(''); setEditing(true); }}>
-                  Edit details
-                </button>
+                <div className="actions">
+                  <button className="btn secondary" disabled={busy} onClick={() => { setNotice(''); setEditing(true); }}>
+                    Edit details
+                  </button>
+                  <RemoveAudienceContact api={api} brandId={brand.id} id={contact.id} kind={contact.kind}
+                    label={contact.email || formatPhone(contact.phone)} onRemoved={() => { onChanged(); back(); }} />
+                </div>
               </>
             )}
           </section>
@@ -694,8 +699,6 @@ function ContactEditor({ contact, detail, busy, save, cancel }: {
   const [birthday, setBirthday] = useState(toDraft(contact.birthday));
   const [anniversary, setAnniversary] = useState(toDraft(contact.anniversary));
   const [problem, setProblem] = useState('');
-  const showBirthday = detail.fields.birthday || !!contact.birthday;
-  const showAnniversary = detail.fields.anniversary || !!contact.anniversary;
   const anniversaryLabel = contact.anniversary?.label || detail.fields.anniversaryLabel;
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -745,8 +748,8 @@ function ContactEditor({ contact, detail, busy, save, cancel }: {
         ) : (
           <p className="help">Phone: {formatPhone(contact.phone)}. A text-only contact is identified by its number, so it can't be changed.</p>
         )}
-        {showBirthday && <DateFields legend="Birthday" value={birthday} onChange={setBirthday} />}
-        {showAnniversary && <DateFields legend={anniversaryLabel} value={anniversary} onChange={setAnniversary} withYear />}
+        <DateFields legend="Birthday" value={birthday} onChange={setBirthday} />
+        <DateFields legend={anniversaryLabel} value={anniversary} onChange={setAnniversary} withYear />
         {problem && (
           <p role="alert" className="notice error">
             {problem}

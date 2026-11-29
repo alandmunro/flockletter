@@ -970,6 +970,11 @@ it('batches complete delivery counts and only50 ordered opaque outcomes in2 sequ
  const hidden=await f.delivery.execute('delivery.review',{operationKey:randomUUID(),brandId:otherBrand,campaignId:hiddenCampaign.id,expectedVersion:1},f.actor) as DeliveryView;
  await expect(f.delivery.execute('delivery.list',{brandId:otherBrand},{...f.actor,brandIds:[f.brandId]})).rejects.toMatchObject({code:'brand_unavailable'});
  const listed=await f.delivery.execute('delivery.list',{brandId:f.brandId},{...f.actor,brandIds:[f.brandId]}) as DeliveryView[];
+ const page=(after?:string)=>f.delivery.execute('delivery.list',{brandId:f.brandId,purpose:'broadcast',limit:25,after},f.actor) as Promise<DeliveryView[]>;
+ const firstPage=await page();
+ const secondPage=await page(firstPage.at(-1)!.id);
+ expect([...firstPage,...secondPage].map(item=>item.id)).toEqual(listed.slice(0,50).map(item=>item.id));
+ await expect(page(hidden.id)).rejects.toMatchObject({code:'delivery_unavailable'});
  expect(listed).toHaveLength(100);expect(listed.every(r=>r.brandId===f.brandId)).toBe(true);expect(listed.some(r=>r.id===hidden.id)).toBe(false);
 });
 it('keeps mapper routing tuples separate when delivery identifiers coincide across brands/workspaces',async()=>{
@@ -1368,4 +1373,44 @@ it.each(['ses','resend'] as const)('submits only a live reviewed gift on the aut
   expect(messages).toHaveLength(1);
   expect(await db.brand(w,b,async sql=>(await sql.query('SELECT state,reason FROM customer_delivery_recipients WHERE delivery_id=$1',[stopped.id])).rows))
     .toEqual([{state:'excluded',reason:'consent_changed'}]);
+});
+
+it('shows removable addresses only on owner reports and preserves delivery history after cleanup',async()=>{
+  const f=await factory();
+  const review=await reviewAndApprove(f);
+  await f.delivery.worker.tick(f.workspaceId,review.id);
+  await f.delivery.worker.tick(f.workspaceId,review.id);
+  const reportInput={brandId:f.brandId,id:review.id};
+  const ownerReport=()=>f.delivery.execute('delivery.contactOutcomes',reportInput,f.actor) as Promise<DeliveryOutcomesPage>;
+  const publicReport=await f.delivery.execute('delivery.outcomes',reportInput,f.actor) as DeliveryOutcomesPage;
+  expect(publicReport.items[0]).not.toHaveProperty('contact');
+  const connection=await makeAudienceConnection(db,f.actor,[f.brandId],['read','campaign:send']);
+  await expect(f.delivery.execute('delivery.contactOutcomes',reportInput,connection.actor)).rejects.toMatchObject({code:'owner_required'});
+  const suppressed=()=>f.delivery.execute('delivery.contactOutcomes',{...reportInput,suppressedOnly:true},f.actor);
+  expect(await suppressed()).toMatchObject({total:0});
+  expect(await ownerReport()).toMatchObject({items:[{contact:{id:f.subscriberId,email:'confirmed@shop.test',state:'confirmed'}}]});
+  const feedback=(kind:string)=>f.delivery.execute('delivery.exerciseFeedback',{...reportInput,operationKey:randomUUID(),recipientId:publicReport.items[0]!.id,kind},f.actor);
+  await feedback('temporary_bounce');
+  expect(await suppressed()).toMatchObject({total:0});
+  await f.core.execute('audience.unsubscribe',{brandId:f.brandId,id:f.subscriberId},f.actor);
+  expect(await suppressed()).toMatchObject({total:1,items:[{contact:{state:'unsubscribed'}}]});
+  await feedback('hard_bounce');
+  expect(await suppressed()).toMatchObject({total:1,items:[{feedback:'hard_bounce',contact:{state:'hard_bounced'}}]});
+  await feedback('complaint');
+  expect(await suppressed()).toMatchObject({total:1,items:[{feedback:'complaint',contact:{state:'complained'}}]});
+  const core=new CommandService(db,undefined,async()=>true);
+  await core.execute('audience.removeContact',{brandId:f.brandId,id:f.subscriberId,kind:'subscriber',operationKey:randomUUID()},f.actor);
+  expect(await ownerReport()).toMatchObject({total:1,items:[{feedback:'complaint',contact:null}]});
+  expect(await suppressed()).toMatchObject({total:0});
+  expect(await f.delivery.execute('delivery.report',reportInput,f.actor)).toMatchObject({complained:1});
+});
+
+it('skips a prepared recipient removed before submission',async()=>{
+  const second=await factory();
+  const later=await reviewAndApprove(second);
+  await second.delivery.worker.tick(second.workspaceId,later.id);
+  const remove=new CommandService(db,undefined,async()=>true);
+  await remove.execute('audience.removeContact',{brandId:second.brandId,id:second.subscriberId,kind:'subscriber',operationKey:randomUUID()},second.actor);
+  await second.delivery.worker.tick(second.workspaceId,later.id);
+  expect(await second.delivery.execute('delivery.report',{brandId:second.brandId,id:later.id},second.actor)).toMatchObject({accepted:0,skipped:1});
 });

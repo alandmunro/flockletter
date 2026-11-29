@@ -372,3 +372,52 @@ describe('brand audience workspace', () => {
     expect(JSON.stringify(stored)).not.toContain('@');
   });
 });
+
+it('removes an email contact from the brand directory, exports, groups and date greetings while preserving suppression', async () => {
+  const core = new CommandService(db, undefined, async () => true);
+  const contact = await seed('removed@example.test', 'confirmed');
+  const siblingContact = await seed('removed@example.test', 'confirmed', sibling, alice, contact);
+  await run('audience.updateContact', {brandId:brand,id:contact,operationKey:id(),firstName:'Former',
+    phone:'+12025550149', birthday:{month:2,day:29},anniversary:{month:5,day:6,year:2010}});
+  const group = await core.execute('segment.create',{brandId:brand,operationKey:id(),name:'News'},alice) as {id:string};
+  await core.execute('segment.members',{brandId:brand,segmentId:group.id,operationKey:id(),action:'add',emails:['removed@example.test']},alice);
+  const phone=await db.brand(alice.workspaceId,brand,async sql=>{
+    const number=await phoneContact(sql,alice.workspaceId,brand,'+12025550149');
+    await sql.query(`INSERT INTO sms_consents(workspace_id,company_id,contact_id,state)
+      SELECT workspace_id,company_id,$2,'opted_in' FROM company_brands WHERE brand_id=$1`,[brand,number]);
+    await linkPhone(sql,alice.workspaceId,sibling,siblingContact,number);
+    return number;
+  });
+  const input = {brandId:brand,id:contact,kind:'subscriber',operationKey:id()};
+  await expect(core.execute('audience.removeContact',input,{...alice,kind:'connection'})).rejects.toMatchObject({code:'owner_required'});
+  await expect(core.execute('audience.removeContact',{...input,kind:'phone'},alice)).rejects.toMatchObject({code:'contact_changed'});
+  await expect(core.execute('audience.removeContact',input,alice)).resolves.toEqual({id:contact,removed:true});
+  await expect(core.execute('audience.removeContact',input,alice)).resolves.toEqual({id:contact,removed:true});
+  await expect(run('audience.contact',{brandId:brand,id:contact})).rejects.toMatchObject({code:'contact_unavailable'});
+  await expect(run('audience.updateContact',{brandId:brand,id:contact,operationKey:id(),firstName:'Back'})).rejects.toMatchObject({code:'contact_unavailable'});
+  expect(await run('audience.list',{brandId:brand})).toMatchObject({items:[]});
+  expect(await run('audience.summary',{brandId:brand})).toMatchObject({total:0,people:{people:0,birthdays:0}});
+  expect(await run('audience.exportPage',{brandId:brand})).toMatchObject({total:0,rows:[]});
+  expect(await run('segment.summary',{brandId:brand,segmentId:group.id})).toMatchObject({total:0});
+  expect(await run('audience.contact',{brandId:sibling,id:siblingContact})).toMatchObject({contact:{state:'confirmed',text:'opted_in'}});
+  const preview=await run('audience.previewImport',{brandId:brand,csvBase64:Buffer.from('Email\nremoved@example.test').toString('base64'),emailColumn:0});
+  expect(preview).toMatchObject({newContacts:0,suppressed:1});
+  await db.brand(alice.workspaceId,brand,async sql=>{
+    expect((await sql.query('SELECT state FROM sms_consents WHERE contact_id=$1',[phone])).rows).toEqual([{state:'opted_in'}]);
+    expect((await sql.query('SELECT state,first_name FROM subscribers WHERE id=$1',[contact])).rows).toEqual([{state:'unsubscribed',first_name:null}]);
+    expect(await dateSources(sql,brand,'birthday',[2],null,10)).toHaveLength(0);
+    await expect(sql.query("UPDATE subscribers SET state='confirmed' WHERE id=$1",[contact])).rejects.toMatchObject({code:'23514'});
+  });
+});
+
+it('removes a phone-only contact and its dates from the directory', async()=>{
+  const number=await db.brand(alice.workspaceId,brand,sql=>phoneContact(sql,alice.workspaceId,brand,'+12025550148'));
+  await run('audience.updateContact',{brandId:brand,id:number,operationKey:id(),birthday:{month:10,day:2}});
+  const core=new CommandService(db,undefined,async()=>true);
+  await db.brand(alice.workspaceId,brand,sql=>sql.query(`INSERT INTO sms_consents(workspace_id,company_id,contact_id,state)
+    SELECT workspace_id,company_id,$2,'opted_in' FROM company_brands WHERE brand_id=$1`,[brand,number]));
+  await core.execute('audience.removeContact',{brandId:brand,id:number,kind:'phone',operationKey:id()},alice);
+  expect(await run('audience.list',{brandId:brand})).toMatchObject({items:[]});
+  expect(await db.brand(alice.workspaceId,brand,sql=>dateSources(sql,brand,'birthday',[10],null,10))).toHaveLength(0);
+  expect(await run('audience.contact',{brandId:sibling,id:number})).toMatchObject({contact:{text:'opted_out'}});
+});

@@ -280,3 +280,18 @@
 .date-controls textarea { width: 100%; min-height: 4rem; }
 .date-controls button { margin: .25rem .5rem .25rem 0; }
 .date-controls li { margin-block: .4rem; overflow-wrap: anywhere; }
+
+.campaign-results {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.campaign-results select {
+  max-width: 100%;
+}
+.campaign-results label:has(> select) {
+  display: grid;
+  gap: .35rem;
+}
+.campaign-results input[type="checkbox"] {
+  width: auto;
+}

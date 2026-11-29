@@ -59,7 +59,12 @@ export class CustomerDelivery {
         403,'connection_revoked','This connection no longer has current delivery access.');
       if(name==='delivery.list') {
         const filter=customerDeliveryCommands['delivery.list'].schema.parse(raw);
-        const rows=(await sql.query<DeliveryRow>('SELECT *,test_day::text AS test_day FROM customer_deliveries WHERE brand_id=$1 AND ($2::text IS NULL OR purpose=$2) ORDER BY created_at DESC,id DESC LIMIT 100',[input.brandId,filter.purpose??null])).rows;
+        const after=filter.after ? await deliveryRow(sql,filter.after,filter.brandId) : null;
+        requireCondition(!after || !filter.purpose || after.purpose===filter.purpose,422,'invalid_cursor','Choose a page from this delivery history.');
+        const rows=(await sql.query<DeliveryRow>(`SELECT *,test_day::text AS test_day FROM customer_deliveries
+          WHERE brand_id=$1 AND ($2::text IS NULL OR purpose=$2) AND ($3::uuid IS NULL OR (created_at,id) <
+            (SELECT created_at,id FROM customer_deliveries WHERE brand_id=$1 AND id=$3))
+          ORDER BY created_at DESC,id DESC LIMIT $4`,[input.brandId,filter.purpose??null,filter.after??null,filter.limit])).rows;
         return deliveryViews(sql,rows);
       }
       if(name==='delivery.providers')return deliveryProviders(sql,this.options,actor.workspaceId,input.brandId);
@@ -168,6 +173,12 @@ export class CustomerDelivery {
         canApprove:row.state==='reviewed'&&row.actor_id===actor.actorId&&row.creator_id===actor.userId&&selected.eligible&&Boolean(current)} satisfies TestDeliveryDetails;
     }
 
+    if(name==='delivery.contactOutcomes') {
+      requireCondition(actor.kind==='session' && actor.owner && await this.options.isOwner(actor.userId,actor.workspaceId),
+        403,'owner_required','Use the current workspace owner session to review contact details.');
+      const input=customerDeliveryCommands['delivery.contactOutcomes'].schema.parse(raw);
+      return deliveryOutcomes(sql,await deliveryRow(sql,input.id,input.brandId),input,{suppressedOnly:input.suppressedOnly??false});
+    }
     if(name==='delivery.outcomes') {
       const input=customerDeliveryCommands['delivery.outcomes'].schema.parse(raw);
       return deliveryOutcomes(sql,await deliveryRow(sql,input.id,input.brandId),input);
@@ -231,7 +242,7 @@ export class CustomerDelivery {
     const population=(await sql.query<{id:string;email_normalized:string;state:string;total:number}>(`
       WITH population AS MATERIALIZED (
         SELECT s.id,s.email_normalized,s.state FROM subscribers s
-        WHERE ($1::uuid IS NULL OR EXISTS(SELECT FROM audience_segment_members m WHERE
+        WHERE s.removed_at IS NULL AND ($1::uuid IS NULL OR EXISTS(SELECT FROM audience_segment_members m WHERE
           (m.workspace_id,m.brand_id,m.subscriber_id)=(s.workspace_id,s.brand_id,s.id) AND m.segment_id=$1))
           AND ($2::uuid IS NULL OR s.id=$2)
       )

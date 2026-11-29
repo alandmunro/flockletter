@@ -28,7 +28,8 @@ export async function dateSources(sql: Sql, brand: string, type: DateKind, month
     LEFT JOIN sms_contacts c ON c.id=CASE WHEN d.subscriber_id IS NULL THEN d.contact_id ELSE coalesce(link.contact_id,legacy.id) END
     WHERE d.brand_id=$1 AND d.type=$2 AND d.month=ANY($3::int[]) AND d.cleared_at IS NULL
       AND ($4::uuid IS NULL OR d.id>$4) AND ($6::uuid IS NULL OR d.id=$6)
-      AND (d.subscriber_id IS NULL OR s.id IS NOT NULL)
+      AND (d.subscriber_id IS NULL OR (s.id IS NOT NULL AND s.removed_at IS NULL))
+      AND (d.subscriber_id IS NOT NULL OR NOT ($1=ANY(c.removed_from_brands)))
     ORDER BY d.id LIMIT $5`, [brand,type,months,after,limit,exactId])).rows;
 }
 

@@ -778,3 +778,22 @@ it('rechecks erasure after a confirmation claim commits and before contacting th
     ),
   ).toMatchObject({ state: 'cancelled', attempts: 0 });
 });
+
+it('keeps a removed contact suppressed through a fresh public signup and CSV import', async () => {
+  const a=await setup();
+  const email='removed-reader@example.test';
+  const form=(await a.settings()).publicUrl!.split('/newsletter/')[1]!;
+  const signup=()=>a.customer.publicSignup(form,{email,consentAffirmed:true,policyVersion:'v1'});
+  await signup();
+  const core=new CommandService(db,undefined,async()=>true);
+  const directory=()=>core.execute('audience.list',{brandId:a.brand},a.owner) as Promise<{items:{id:string}[]}>;
+  const [contact]=(await directory()).items;
+  await core.execute('audience.removeContact',{brandId:a.brand,id:contact!.id,kind:'subscriber',operationKey:randomUUID()},a.owner);
+  const messages=(await a.settings()).messages;
+  await signup();
+  const imported=await a.customer.execute('audienceOnboarding.import',{brandId:a.brand,operationKey:randomUUID(),
+    csvBase64:Buffer.from('email\n'+email).toString('base64'),emailColumn:0,permissionAffirmed:true,source:'Synthetic list'},a.owner);
+  expect(imported).toMatchObject({rows:[{outcome:'kept_unsubscribed'}]});
+  expect((await directory()).items).toEqual([]);
+  expect((await a.settings()).messages).toEqual(messages);
+});

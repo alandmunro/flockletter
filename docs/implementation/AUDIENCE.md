@@ -12,6 +12,12 @@ A current Clerk workspace owner can review one brand’s contacts and consent hi
 
 Changing brands clears the current contact and search. Search addresses go in an authenticated POST body. Responses are marked private to the request with `Cache-Control: no-store`. Audit and retry receipts store opaque identifiers. An older contact with no signup evidence can be stopped, and the new event identifies the owner's action without inventing a prior signup.
 
+## Edit or remove a contact
+
+Open the person in **Audience** and choose **Edit details** to save their name, mobile number, birthday, or anniversary. Adding a number grants no permission to text. Birthday takes a month and day. Anniversary also accepts a year.
+
+Choose **Remove from contacts**, check the address or phone number, and confirm **Permanently remove contact**. A removed email stays suppressed for that brand even if someone signs up again or imports the same address. Directory removal keeps campaign history. A separately subscribed phone keeps its text status when an email contact is removed. Removing a phone-only contact stops its active company text subscription.
+
 ## Preview a CSV
 
 Open **Preview a contact CSV** in the selected brand's **Audience** screen. Choose a UTF-8 comma-separated file with a header, up to 1 MiB, 2,500 data rows and 64 columns. The browser reads the headings locally. Select the email column by its position and use **Preview CSV** to send the file to Flockletter for comparison. **Clear file** removes the selection and result from the screen.

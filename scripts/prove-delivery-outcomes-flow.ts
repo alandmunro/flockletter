@@ -78,4 +78,45 @@ export async function proveDeliveryOutcomes(page:Page,db:Database,service:Comman
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Recipient IDs wrap on a phone.');
   if(screenshotPath){await record.locator('.delivery-outcomes').getByRole('heading').scrollIntoViewIfNeeded();await page.screenshot({path:screenshotPath,fullPage:false});}
   await record.getByRole('button',{name:'Close recipient outcomes',exact:true}).click();
+  const accepted = (await db.brand(actor.workspaceId,brandId,sql=>sql.query<{id:string;email:string}>(`
+    SELECT r.id,s.email_normalized AS email FROM customer_delivery_recipients r JOIN subscribers s
+      ON (r.workspace_id,r.brand_id,r.subscriber_id)=(s.workspace_id,s.brand_id,s.id)
+    WHERE r.delivery_id=$1 AND r.state='accepted'`,[review.id]))).rows[0]!;
+  const nav = page.getByRole('navigation',{name:'Main navigation'});
+  const search = page.getByRole('searchbox',{name:'Search email, name or phone'});
+  await nav.getByRole('button',{name:'Audience',exact:true}).click();
+  await search.fill(accepted.email);
+  await search.press('Enter');
+  await page.getByRole('button',{name:accepted.email,exact:true}).click();
+  await page.getByRole('button',{name:'Edit details'}).click();
+  await page.getByLabel('First name').fill('Trail reader');
+  await page.getByLabel('Mobile phone (US)').fill('2025550149');
+  await page.getByLabel('Birthday month').selectOption('2');
+  await page.getByLabel('Birthday day').selectOption('29');
+  await page.getByLabel('Anniversary month').selectOption('9');
+  await page.getByLabel('Anniversary day').selectOption('12');
+  await page.getByRole('button',{name:'Save details'}).click();
+  await page.getByRole('heading',{name:'Trail reader',exact:true}).waitFor();
+  await page.getByText('(202) 555-0149',{exact:true}).first().waitFor();
+  await page.getByRole('button',{name:'Edit details'}).click();
+  assert.equal(await page.getByLabel('Birthday day').inputValue(),'29');
+  assert.equal(await page.getByLabel('Anniversary month').inputValue(),'9');
+  await customer.delivery.execute('delivery.exerciseFeedback',{operationKey:randomUUID(),brandId,id:review.id,recipientId:accepted.id,kind:'hard_bounce'},actor);
+  await nav.getByRole('button',{name:'Campaign results',exact:true}).click();
+  await page.getByLabel('Campaign delivery').selectOption(review.id);
+  await page.getByLabel('Only currently suppressed contacts').check();
+  const result = page.getByRole('listitem').filter({has:page.getByText(accepted.email,{exact:true})});
+  await result.getByRole('button',{name:'Remove from contacts'}).click();
+  await result.getByRole('button',{name:'Cancel',exact:true}).click();
+  await result.getByRole('button',{name:'Remove from contacts'}).click();
+  await result.getByRole('button',{name:'Permanently remove contact'}).click();
+  await page.getByText('No matching recipient outcomes.',{exact:true}).waitFor();
+  await page.getByLabel('Only currently suppressed contacts').uncheck();
+  await page.getByText('Removed from contacts',{exact:true}).waitFor();
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Campaign results fit the viewport.');
+  await nav.getByRole('button',{name:'Audience',exact:true}).click();
+  await search.fill(accepted.email);
+  await search.press('Enter');
+  await page.getByText('No contacts match this view.',{exact:true}).waitFor();
+
 }

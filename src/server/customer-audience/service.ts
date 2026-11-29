@@ -964,8 +964,8 @@ export class CustomerAudience {
       );
       // Optional texting fields ride in the same transaction; email confirmation is unchanged (D-054).
       if (this.options.texting && input.texting) {
-        const subscriber = (await sql.query<{ id: string }>('SELECT id FROM subscribers WHERE email_normalized=$1', [email.data])).rows[0]?.id ?? null;
-        await this.options.texting.recordSignup(sql, workspace, brand, subscriber, input.texting as Parameters<NonNullable<CustomerAudienceOptions['texting']>['recordSignup']>[4]);
+        const subscriber = (await sql.query<{ id: string }>('SELECT id FROM subscribers WHERE email_normalized=$1 AND removed_at IS NULL', [email.data])).rows[0]?.id;
+        if (subscriber) await this.options.texting.recordSignup(sql, workspace, brand, subscriber, input.texting as Parameters<NonNullable<CustomerAudienceOptions['texting']>['recordSignup']>[4]);
       }
       return receipt;
     });
