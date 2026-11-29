@@ -57,11 +57,11 @@ export async function customerCampaignPreflight(sql:Sql,actor:Actor,campaign:Cam
   if(!testSelected)add('test_recipient_ineligible','Select a confirmed test contact','The selected contact must be confirmed and consent-eligible in this brand.','audience');
  } else if(owner||summary) {
   const population=(await sql.query<{id:string;total:number;confirmed:number}>(`WITH population AS MATERIALIZED (
-    SELECT s.id,s.state FROM subscribers s WHERE $1::uuid IS NULL OR EXISTS(SELECT FROM audience_segment_members m
-    WHERE (m.workspace_id,m.brand_id,m.subscriber_id)=(s.workspace_id,s.brand_id,s.id) AND m.segment_id=$1))
+    SELECT s.id,s.state FROM subscribers s WHERE s.removed_at IS NULL AND ($1::uuid IS NULL OR EXISTS(SELECT FROM audience_segment_members m
+    WHERE (m.workspace_id,m.brand_id,m.subscriber_id)=(s.workspace_id,s.brand_id,s.id) AND m.segment_id=$1)))
     SELECT id,(SELECT count(*)::int FROM population) total,(SELECT count(*)::int FROM population WHERE state='confirmed') confirmed FROM population WHERE state='confirmed' ORDER BY id LIMIT 10001`,[input.segmentId??null])).rows;
-  const total=population[0]?.total??Number((await sql.query<{n:string}>(`SELECT count(*) n FROM subscribers s WHERE $1::uuid IS NULL OR EXISTS(SELECT FROM audience_segment_members m
-    WHERE (m.workspace_id,m.brand_id,m.subscriber_id)=(s.workspace_id,s.brand_id,s.id) AND m.segment_id=$1)`,[input.segmentId??null])).rows[0]?.n??0);
+  const total=population[0]?.total??Number((await sql.query<{n:string}>(`SELECT count(*) n FROM subscribers s WHERE s.removed_at IS NULL AND ($1::uuid IS NULL OR EXISTS(SELECT FROM audience_segment_members m
+    WHERE (m.workspace_id,m.brand_id,m.subscriber_id)=(s.workspace_id,s.brand_id,s.id) AND m.segment_id=$1))`,[input.segmentId??null])).rows[0]?.n??0);
   if(population.length>10000) {
    audience={visibility:'over_limit',confirmed:population[0]?.confirmed??0};
    add('audience_limit','Narrow the audience','Choose at most 10,000 confirmed contacts. Exact eligible/excluded counts are unavailable until the audience is narrowed.','audience');

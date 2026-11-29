@@ -33,11 +33,11 @@ links AS (
 base AS (
   SELECT s.id, 'subscriber'::text AS kind, s.email_normalized AS email, s.state, s.first_name, s.last_name,
     s.created_at, s.confirmed_at, k.contact_id
-  FROM subscribers s LEFT JOIN links k ON k.subscriber_id=s.id
+  FROM subscribers s LEFT JOIN links k ON k.subscriber_id=s.id WHERE s.removed_at IS NULL
   UNION ALL
   -- A name typed on the Texting page before first and last names existed shows as the first name.
   SELECT c.id, 'phone', NULL, NULL, coalesce(c.first_name, CASE WHEN c.last_name IS NULL THEN c.name END), c.last_name, c.created_at, NULL, c.id FROM sms_contacts c
-  WHERE NOT EXISTS (SELECT FROM links k WHERE k.contact_id=c.id)
+  WHERE NOT ($1=ANY(c.removed_from_brands)) AND NOT EXISTS (SELECT FROM links k WHERE k.contact_id=c.id)
     AND (c.brand_id=$1 OR EXISTS (SELECT FROM sms_consents x JOIN co ON co.company_id=x.company_id WHERE x.contact_id=c.id))),
 rows AS (
   SELECT b.*, c.phone_e164 AS phone, c.not_textable_reason, x.company_id, x.updated_at AS consent_at, x.pending_expires_at,

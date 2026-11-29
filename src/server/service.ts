@@ -13,7 +13,7 @@ import { AppError, requireCondition } from './errors.js';
 import { comparePlan, verifiedMemberCount } from './billing/plan-comparison.js';
 import { deliveryGaps, digest, inspectImage, preflight, renderPreview } from './content.js';
 import { SubscriberIntake } from './subscribers/intake.js';
-import { audienceSummary, contactDetail, listContacts, unsubscribeContact } from './subscribers/audience.js';
+import { audienceSummary, contactDetail, listContacts, removeContact, unsubscribeContact } from './subscribers/audience.js';
 import { peopleSummary, stopTexts, updatePerson } from './subscribers/people.js';
 import {createSegment,deleteSegment,listSegments,renameSegment,segmentSummary,updateSegmentMembers} from './subscribers/segments.js';
 import { templates, fromTemplateContent, fromProductContent } from '../shared/authoring.js';
@@ -203,6 +203,8 @@ export class CommandService {
             requireCondition(!requiresSimulationGrant(method),403,'scope_required','This method requires a separate campaign simulator grant.');
           }
         }
+        if (name === 'audience.removeContact')
+          requireCondition(await this.checkOwner(actor.userId,actor.workspaceId), 403, 'owner_required', 'Current workspace ownership is required to remove a contact.');
         if (name.startsWith('segment.') && 'brandId' in input&&typeof input.brandId==='string') {
           requireCondition(await this.checkOwner(actor.userId,actor.workspaceId),403,'owner_required','Current workspace ownership is required to manage groups.');
           await audienceBrand(sql, actor, input.brandId);
@@ -229,7 +231,7 @@ export class CommandService {
           return prior.rows[0].result;
         }
         const disablingIntake = name === 'intake.configure' && 'enabled' in input && input.enabled === false;
-        if (name !== 'connection.revoke' && name !== 'team.revoke' && name !== 'rehearsal.cancel' && name !== 'audience.updateContact' && name !== 'audience.stopTexts' && !disablingIntake && !optOut) {
+        if (name !== 'connection.revoke' && name !== 'team.revoke' && name !== 'rehearsal.cancel' && name !== 'audience.removeContact' && name !== 'audience.updateContact' && name !== 'audience.stopTexts' && !disablingIntake && !optOut) {
           const count = (await sql.query<{ count: string }>("SELECT count(*) FROM operations WHERE actor_id NOT LIKE 'workspace-gifts:%'")).rows[0];
           if (Number(count?.count) >= limits.preparationOperations) {
             const eligible = this.customer ? (await customerEligibility(sql, actor.workspaceId, this.customer.billing.options)).eligible : false;
@@ -667,6 +669,11 @@ export class CommandService {
         const { brandId, id, firstName, lastName, phone, birthday, anniversary } = commands[name].schema.parse(raw);
         await audienceBrand(sql, actor, brandId);
         return updatePerson(sql, w, brandId, id, { firstName, lastName, phone, birthday, anniversary }, { id: actor.actorId, via: actor.kind === 'session' ? 'ui' : 'api' });
+      }
+      case 'audience.removeContact': {
+        const { brandId, id, kind } = commands[name].schema.parse(raw);
+        await audienceBrand(sql, actor, brandId);
+        return removeContact(sql, w, brandId, id, kind, { id: actor.actorId, via: 'ui' });
       }
       case 'audience.stopTexts': {
         const { brandId, id } = commands[name].schema.parse(raw);

@@ -193,6 +193,9 @@ export const commands = {
   'audience.updateContact': descriptor('Edit one person: first and last name, phone (email subscribers only) and special dates. Null clears a field. Never changes email or text consent. Owner session required.', 'owner', true, {
     brandId: audienceId, id: audienceId, operationKey: key, ...contactUpdate,
   }),
+  'audience.removeContact': descriptor('Permanently remove one contact from this brand’s directory and retain suppression history. Owner session required.', 'owner', true, {
+    brandId: audienceId, id: audienceId, kind: z.enum(['subscriber','phone']), operationKey: key,
+  }),
   'audience.stopTexts': descriptor('Stop all texts to this person\'s phone for the brand\'s company. There is no command that starts texts; only the person can, by signing up and replying YES, or texting START. Owner session required.', 'owner', true, {
     brandId: audienceId, id: audienceId, operationKey: key,
   }),

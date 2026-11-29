@@ -319,7 +319,7 @@ export class CustomerWorkflows {
     if(!this.owns(name))return undefined;
     requireCondition(!this.closing,503,'worker_draining','The service is restarting. Retry with the same operation key.');
     const mutation=commands[name].mutation;
-    if(name.startsWith('infrastructure.')||name.startsWith('senderSetup.')||name.startsWith('delivery.')&&!['delivery.outcomes','delivery.testDetails'].includes(name))await this.hydrateInfrastructure(actor.workspaceId);
+    if(name.startsWith('infrastructure.')||name.startsWith('senderSetup.')||name.startsWith('delivery.')&&!['delivery.list','delivery.outcomes','delivery.contactOutcomes','delivery.testDetails'].includes(name))await this.hydrateInfrastructure(actor.workspaceId);
     if(mutation)await this.wake(actor.workspaceId);
     let result:unknown;
     if(name==='operations.status')return this.status(actor.workspaceId);

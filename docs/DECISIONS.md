@@ -229,3 +229,7 @@ For EIN ownership exceptions, restrict original access to one assigned named rev
 ## D-069 · Welcome email with promo code after confirmation (accepted November 27, 2026)
 
 The owner asked for a thank-you email, sent after a new Frosty Flamingo Keystone subscriber completes the second (double opt-in) confirmation, that includes a shared promo code (initially `Dec2026`). Add FL-BRD-003 as an optional per-brand setting, off by default, so no brand identifier is stored in this public repository; the owner turns it on for the Keystone brand. The code is owner-entered display text, not a Flockletter coupon: WA-08 coupon issue, tracking and redemption remain unauthorized. The welcome uses the existing dedicated confirmation sender and Resend credentials and adds no live flag, provider account or charge. Verify on staging with a disposable inbox before relying on it in production. [Requirements](SRD.md), [traceability](TRACEABILITY.md)
+
+## D-070 · Contact editing, permanent list removal and campaign results (November 29, 2026)
+
+The owner requested contact editing and permanent directory removal, with cleanup of hard bounces and unwanted mail from campaign results. FL-AUD-021 and FL-CAM-011 use retained brand-specific suppression records to prevent accidental re-enrollment and keep historical reports accurate. Separate SMS consent continues to follow the company and phone. Capture tests use disposable recipients.
