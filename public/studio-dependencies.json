@@ -2093,9 +2093,9 @@
     {
       "location": "node_modules/engine.io",
       "name": "engine.io",
-      "version": "6.6.11",
+      "version": "6.6.13",
       "license": "MIT",
-      "integrity": "sha512-z34mGpLoY/82ZbkX1LqGMIaf3wjVMPL6gVC681QDqnmzJ26synI8qAE32P+a7UazmpJZ8UGrFIeAavgRfXzYrg==",
+      "integrity": "sha512-KoGsH77uceU1N1dyTEYgHTsEk9aEpwraBlzGtgph/OiCX5v3S27h/uwqKi8K2QLxWNoHDKWE/jW0bWbQrwwSmQ==",
       "notices": [
         {
           "source": "LICENSE",
@@ -2201,19 +2201,6 @@
       ]
     },
     {
-      "location": "node_modules/engine.io/node_modules/ws",
-      "name": "ws",
-      "version": "8.21.3",
-      "license": "MIT",
-      "integrity": "sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==",
-      "notices": [
-        {
-          "source": "LICENSE",
-          "sha256": "2b29dcfe0d6471f7e8c92c5fb38c9f93edee10330937055440192f1832b1ecef"
-        }
-      ]
-    },
-    {
       "location": "node_modules/entities",
       "name": "entities",
       "version": "7.0.1",
@@ -2311,9 +2298,9 @@
     {
       "location": "node_modules/glob",
       "name": "glob",
-      "version": "14.0.4",
+      "version": "14.0.7",
       "license": "BlueOak-1.0.0",
-      "integrity": "sha512-mMiwNKoJZ4HAIRVJxotO6LsNRReA30gQwP9E2/p94tfLv+jygCNpKDjhhSL6OLY6LE371EZm5EAf7RpYuUqlsw==",
+      "integrity": "sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==",
       "notices": [
         {
           "source": "LICENSE.md",
@@ -2701,9 +2688,9 @@
     {
       "location": "node_modules/minimatch",
       "name": "minimatch",
-      "version": "11.0.1",
+      "version": "11.0.10",
       "license": "BlueOak-1.0.0",
-      "integrity": "sha512-t+Vn6DX4wPCxS23y03C0uhF7S1jpi1GfqPrnlEipCJaA2ykiNbMkVlDutZtmvLfRcUN6R8AYVlzTsQrT4RZoLQ==",
+      "integrity": "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==",
       "notices": [
         {
           "source": "LICENSE.md",
@@ -3539,26 +3526,13 @@
     {
       "location": "node_modules/socket.io-adapter",
       "name": "socket.io-adapter",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "license": "MIT",
-      "integrity": "sha512-6Oy52pbg+kvdCVvjcN+FnY7BvxZ7cIHNScbvztT/It5d0vbwoJoVZmF2gjJmnV0/4WlXRfG15zc45ySk9Ah8bw==",
+      "integrity": "sha512-SEuWaysGaqPiGApa6nvwVI5u/7k0U6em6XF4A4RbR8GY1kZUbNDAzw6v9HK/cZ0UQFcdayjLjBYxKjaB1/yPQw==",
       "notices": [
         {
           "source": "LICENSE",
           "sha256": "7fcf6b69636551493328a8cd9a5241843d7b246b3c42ed7b06c777fc5f044b86"
-        }
-      ]
-    },
-    {
-      "location": "node_modules/socket.io-adapter/node_modules/ws",
-      "name": "ws",
-      "version": "8.21.3",
-      "license": "MIT",
-      "integrity": "sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==",
-      "notices": [
-        {
-          "source": "LICENSE",
-          "sha256": "2b29dcfe0d6471f7e8c92c5fb38c9f93edee10330937055440192f1832b1ecef"
         }
       ]
     },
@@ -4095,9 +4069,9 @@
     {
       "location": "node_modules/ws",
       "name": "ws",
-      "version": "8.22.1",
+      "version": "8.23.1",
       "license": "MIT",
-      "integrity": "sha512-oyL6OPYme/CmiFvNuGzeoxCJ4nOrZE2O1FwM9MWM1AsGri6nLXB2pg+lNA8aLeXMSav0J6eIVS1j6vUPzUtK9g==",
+      "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==",
       "notices": [
         {
           "source": "LICENSE",
