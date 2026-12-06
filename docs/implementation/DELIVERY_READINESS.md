@@ -23,3 +23,18 @@ Immediately before provider submission the worker checks consent again and adds 
 The [newsletter test](../../tests/first-newsletter.test.ts) takes a fictional storefront signup through captured double opt-in and an approved campaign. It verifies original photo bytes, redeems the personal unsubscribe link and checks both an already-queued and a subsequent campaign. The [provider tests](../../tests/delivery-readiness.test.ts) exercise separate workspace routes, pause and recovery, cross-brand denial, SDK header handling and unavailable AWS reads. The [signed feedback tests](../../tests/ses-notifications.test.ts) check the signature again after selecting a topic. These tests use disposable PostgreSQL and substituted delivery endpoints.
 
 For a hosted AWS test, configure the dedicated SES account, region, tenant(s), verified sender, configuration set, SNS feedback route and restricted credential through the protected staging environment. Use success, bounce and complaint simulator destinations. For the subsequent real FFA test, release the production recipient policy separately, verify sender DNS, signed feedback, DKIM coverage of both unsubscribe headers and query redaction, then confirm receipt and opt-out at one consenting inbox. Actual customer sending and paid signup have separate release gates. [Provider evaluation](../DECISIONS.md) · [Feedback and simulator](CAMPAIGN_FEEDBACK.md)
+
+## One-recipient email release proof
+
+Run `npm exec -- vitest run tests/customer-email-journey.test.ts` against the disposable PostgreSQL fixture. It exercises the real audience and delivery services with a fake Resend transport: one signup, signed confirmation feedback without implied consent, explicit confirmation, one welcome, exact one-recipient review and approval, accepted versus delivered status, duplicate receipt handling, and opt-out blocking a fresh review. The two feedback receivers each acknowledge the other's messages without looking them up. This is a regression check, not an inbox or hosted-provider result.
+
+Use distinct evidence for a hosted acceptance run:
+
+| Check | Record |
+| --- | --- |
+| Read-only readiness | Exact web/worker build, brand, sender and scope. In Resend check whether the exact customer delivery webhook is enabled and has recent successful responses for its delivery events. Separately check the confirmation stream. Do not copy credentials, signatures or recipient links. |
+| Signup and welcome | Use a disposable, owner-controlled contact. Record confirmation inbox receipt, deliberate confirmation (not just a provider receipt), and exactly one welcome if enabled. |
+| Reviewed test newsletter | First rehearse with captured staging. For real delivery, obtain separate approval for the exact brand, saved draft and one confirmed contact. Record the Flockletter delivery ID, provider acceptance, signed delivered result in Flockletter, and actual inbox receipt as separate facts. |
+| Unsubscribe | Use only the disposable contact. Check its suppression in Audience and verify it cannot start a new reviewed send. Do not erase the completed delivery record. |
+
+Stop on a disabled webhook, non-successful feedback, unknown submission, or any recipient mismatch. Diagnose with the existing delivery ID. Do not resend, replay, widen scope or change a shared provider setting from this checklist alone.
