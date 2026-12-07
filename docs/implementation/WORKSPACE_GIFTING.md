@@ -72,3 +72,24 @@ For each case record UTC time, serving SHA, fixture or approved recipient alias,
 **Closure and retention.** Release untouched offers once at their 15/30/60-day expiry. Keep pending claims reserved through expiry or closure. Hold the affected refund and workspace erasure until the liability is known. Freeze disputed credit, preserve promised reservations and reconcile deficits through the day-6/day-30 process. The fixture uses workspace `operations` rows covered by the ordinary erasure manifest. Before real credit, WA-14 needs a minimized seven-year accounting inventory (RET-3), settlement receipts and a tested hold across purge and isolated restore. Keep the 90-day tenant workflow and D-048 trial exception separately scoped. The protected planner, MFA-bound signer and executor have distinct roles. Verify required operator MFA before hosted retention or approval signing. Quarantine restores until provider facts and protected checkpoints match. [Manifest](../../src/shared/runtime-tables.json) · [Erasure executor](../../src/server/customer-retention/executor.ts) · [Hosted retention](HOSTED_RETENTION.md) · [WA-14](../supplemental-requirements/specs/14-retention-offboarding.md)
 
 **Live gate.** Record owner acceptance of prepaid-credit legal/refund terms, lot and fee allocation, dispute exposure, eligibility and broker confirmation, prior rollout gates or a decision changing their order, production catalog/access and actual funding evidence. Verify permissions, settlement timing and recovery from partial credit or reversals before enabling automatic top-ups. The live $5 exercise needs its own owner authorization. [Decisions](../DECISIONS.md) · [Gifting requirements](PROPOSED_TEXTING_AND_GIFTING.md#gifting)
+
+## Live $5 exercise
+
+D-071 authorizes one live $5 purchase and claim in the owner's workspace. Record each step's UTC time, serving SHA and private evidence reference in the WA-09-AT05 row above.
+
+**Owner provides (private, in Bitwarden SM and Render production env, never in this repository):**
+
+| Setting | Source |
+| --- | --- |
+| `FLOCKLETTER_GIFT_TREMENDOUS_KEY` | Tremendous production key (`PROD_…`), after **Team settings → Developers** production access is approved |
+| `FLOCKLETTER_GIFT_TREMENDOUS_WEBHOOK_SECRET` | Signing key of the production webhook pointed at `/api/v1/workspace-gifts/tremendous-events` |
+| `FLOCKLETTER_GIFT_STRIPE_KEY`, `FLOCKLETTER_GIFT_STRIPE_ACCOUNT` | Restricted live key (`rk_live_…`) with account read, Checkout Sessions write, PaymentIntents, charges and refunds; and its `acct_…` |
+| `FLOCKLETTER_GIFT_STRIPE_WEBHOOK_SECRET` | Live endpoint for the gifting destination (checkout, refund, charge.refunded and dispute events) |
+| `FLOCKLETTER_GIFT_VERIFIED_BRANDS` | The owner's brand ID (operator verification) |
+| `FLOCKLETTER_GIFT_WAIT_DAYS`, `FLOCKLETTER_GIFT_PROBATION_CENTS` | Cleared-payment wait and monthly probation cap for the owner's brand; the cap must cover the planned staff campaign |
+| `FLOCKLETTER_GIFT_FUNDING_TREMENDOUS_KEY`, `FLOCKLETTER_GIFT_FUNDING_BALANCE_ID`, `FLOCKLETTER_GIFT_FUNDING_MODE=live_readonly` | Balance monitoring only |
+| `FLOCKLETTER_WORKSPACE_GIFTS=live`, `FLOCKLETTER_GIFT_DELIVERY=live` | Set last, once the rest are present |
+
+**Eligibility in live mode.** The brand needs an approved texting registration from `sms_registration`, a company and industry, operator verification, a paid lot or subscription payment older than the wait, and room under the probation cap. `gifts.status` lists any unmet reason.
+
+**Steps.** Deploy through staging, confirm `/api/health/version` and `/readyz`, buy the smallest credit lot with `gifts.purchase`, reconcile it, launch one $5 offer to the owner as a confirmed subscriber, claim it from the email, and confirm the Tremendous order, the reward link, the ledger and the Stripe payment match.
