@@ -15,6 +15,8 @@ Evidence baseline: GitHub revision `456b64fe6aa21b5e2df71ecddbdf34aa0ba0831d`. S
 
 [Run the local gifting lab](../../../labs/gifting/README.md) to exercise WA-09 with synthetic workspaces, inspect the requirements mapping and reproduce the mock acceptance results.
 
+The [office Christmas gifting PRD](09a-office-christmas-gifting.md) applies these requirements to a proposed office pilot, from the owner’s staff list to the recipient’s merchant card.
+
 ## Existing implementation
 
 Tremendous was selected and the separate November 16 sandbox runoff passed core ordering/choice/retry checks. No Flockletter credit ledger, claim workflow or production gift acceptance was established. The runoff build guide predates prepaid-credit and variable-expiry requirements.
