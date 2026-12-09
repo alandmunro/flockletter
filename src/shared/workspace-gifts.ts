@@ -1,10 +1,19 @@
 import { z } from 'zod';
+import { officeDraft } from './office-gift-draft.js';
 import { commandDefinition as command } from './command-definition.js';
 
 const brandId = z.uuid(),
   operationKey = z.uuid();
 const face = z.number().int().min(1).max(10000000);
 export const workspaceGiftCommands = {
+  'gifts.officeDrafts': command('List office gift drafts for the brand owner.', 'owner', false, { brandId }),
+  'gifts.officeDraft': command('Open a private office gift draft.', 'owner', false, { brandId, id: z.uuid() }),
+  'gifts.saveOfficeDraft': command('Save an office gift draft without issuing offers.', 'owner', true, {
+    brandId, id: z.uuid(), version: z.number().int().nonnegative(), operationKey, content: officeDraft,
+  }),
+  'gifts.reviewOfficeDraft': command('Review a saved office draft against the current catalog.', 'owner', false, {
+    brandId, id: z.uuid(), version: z.number().int().positive(),
+  }),
   'gifts.status': command('Read gift balances and results for the selected brand.', 'read', false, {
     brandId,
   }),
@@ -69,6 +78,12 @@ export const workspaceGiftCommands = {
   }),
 };
 export type WorkspaceGiftCommand = keyof typeof workspaceGiftCommands;
+
+const officeCommands = ['gifts.officeDrafts', 'gifts.officeDraft', 'gifts.saveOfficeDraft', 'gifts.reviewOfficeDraft'] as const;
+export type OfficeDraftCommand = typeof officeCommands[number];
+export function isOfficeDraftCommand(name: string): name is OfficeDraftCommand {
+  return officeCommands.some(command => command === name);
+}
 
 export type GiftAlertPreferences = { lowCredit: boolean; campaignEnded: boolean };
 export type GiftNoticeSummary = {

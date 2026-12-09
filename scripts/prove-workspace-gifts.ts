@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
+import { officeDraftIssues, type SavedOfficeDraft } from '../src/shared/office-gift-draft.js';
 import { rejectOptionalCookies } from './browser-cookie-choice.js';
 import { workspaceGiftCommands, type WorkspaceGiftCommand } from '../src/shared/workspace-gifts.js';
 
@@ -60,6 +61,7 @@ try {
   let memberSession = false,
     memberHasGrant = true;
   let noticePreferences = { lowCredit: true, campaignEnded: true };
+  let office: SavedOfficeDraft | undefined;
   let rewardUrl = 'https://rewards.tremendous.com/proof';
   const mutations: { name: string; key: string }[] = [];
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -187,6 +189,7 @@ try {
       return json({
         result: {
           canManage: managing,
+          officeDrafts: managing,
           ownerNotifications: managing
             ? {
                 preferences: noticePreferences,
@@ -241,6 +244,20 @@ try {
     assert(managing);
     if (definition.mutation) mutations.push({ name, key: input.operationKey });
     switch (name) {
+      case 'gifts.officeDrafts':
+        return json({ result: { drafts: office ? [{id:office.id,version:office.version,title:office.content.title}] : [] } });
+      case 'gifts.saveOfficeDraft': {
+        const checked = workspaceGiftCommands[name].schema.parse(input);
+        office = {id:checked.id, version:checked.version+1, content:checked.content};
+        return json({result:{id:office.id,version:office.version}});
+      }
+      case 'gifts.officeDraft':
+        assert(office && office.id === input.id);
+        return json({result:office});
+      case 'gifts.reviewOfficeDraft':
+        assert(office && office.version === input.version);
+        return json({result:{version:office.version,issues:officeDraftIssues(office.content,products),
+          products:products.filter(p=>office!.content.products.includes(p.id))}});
       case 'gifts.notificationPreferences':
         assert.equal(input.lowCredit, false);
         assert.equal(input.campaignEnded, true);
@@ -258,7 +275,7 @@ try {
         reconciled = true;
         return json({ result: {} });
       case 'gifts.catalog':
-        assert.equal(input.face, 505);
+        assert([505,5000].includes(input.face));
         return json({ result: { products } });
       case 'gifts.launch':
         assert.deepEqual(
@@ -298,6 +315,36 @@ try {
   await button('Gifts').click();
   await page.getByLabel('Gift brand').selectOption(brand);
   await page.getByText(/A gift credit purchase was disputed.*Email captured/).waitFor();
+  await button('Prepare an office gift').click();
+  const prep = page.getByRole('region', {name:'Office gift preparation'});
+  await prep.getByLabel('Office campaign title').fill('Christmas gifts');
+  await prep.getByLabel('Sender display name').fill('Alex');
+  await prep.getByLabel('Thank-you note').fill('Thanks for your referrals.');
+  await button('Save office draft').click();
+  await prep.getByRole('alert').filter({hasText:'thank-you wording'}).waitFor();
+  await prep.getByLabel('Thank-you note').fill('You made this year brighter.');
+  for (const format of ['Print insert','Private email','Recipient welcome']) {
+    await prep.getByLabel('Preview format').selectOption(format);
+    await prep.getByRole('paragraph').filter({hasText:'You made this year brighter.'}).waitFor();
+    await prep.getByText('— Alex',{exact:true}).waitFor();
+  }
+  const team = ['Maya,print,','Maya,print,',...Array.from({length:6},(_,i)=>'Teammate '+i+',print,'),'Rowan,email,rowan@example.test','Sky,email,sky@example.test','Maya,print,'];
+  await prep.getByLabel('Import staff CSV').setInputFiles({name:'office.csv',mimeType:'text/csv',buffer:Buffer.from(['name,method,email',...team].join('\n'))});
+  await button('Remove teammate 11').click();
+  for (const checkbox of await prep.getByLabel('I verified this is a distinct teammate').all()) await checkbox.check();
+  await prep.getByText('10 teammates · 8 print · 2 email',{exact:true}).waitFor();
+  await button('Load eligible gift cards').click();
+  for (const p of products.slice(0,5)) await prep.getByLabel(p.name,{exact:true}).check();
+  await button('Save office draft').click();
+  await prep.getByText('Draft saved.',{exact:true}).waitFor();
+  await button('Reopen saved version').click();
+  await button('Review saved draft').click();
+  await prep.getByRole('heading',{name:'Ready for funding review'}).waitFor();
+  assert.equal(await prep.getByLabel('Sender display name').inputValue(),'Alex');
+  await prep.getByText('10 teammates · $50.00 each · 30 days',{exact:true}).waitFor();
+  assert.deepEqual(mutations.map(m=>m.name),['gifts.saveOfficeDraft']);
+  await page.reload();
+  await page.getByLabel('Gift brand').selectOption(brand);
   await page.getByLabel('Low gift credit', { exact: true }).uncheck();
   await button('Save alert preferences').click();
   await page.waitForFunction(() =>

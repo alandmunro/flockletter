@@ -7,13 +7,16 @@ import { AppError, requireCondition } from '../errors.js';
 import { giftServiceEnded, reconcileGiftServiceEnd } from './retention.js';
 import { retentionServiceEndSql } from '../customer-billing/service.js';
 import { lockWorkspace } from '../workspace-lock.js';
-import { workspaceGiftCommands as cmds, type WorkspaceGiftCommand } from '../../shared/workspace-gifts.js';
+import { workspaceGiftCommands as cmds, isOfficeDraftCommand, type WorkspaceGiftCommand } from '../../shared/workspace-gifts.js';
 import { eligibleGiftRecipients, giftWorkspaceOnboardingFacts } from './audience.js';
 import { all, available, entry, feeFor, one, put, unused, type GiftOffer, type Lot } from './store.js';
 import { authenticateOffer, fund, inputHash, offerPath, reserve, transition } from './ledger.js';
 import { TerminalGiftOrder, WorkspaceGiftProvider, type GiftGateway } from './provider.js';
 
+import { executeOfficeDraft } from './office-drafts.js';
+
 type Options = {
+  officeDrafts?: boolean;
   email?:GiftNotificationEmail;
   live: boolean;
   waitMs: number | null;
@@ -181,6 +184,10 @@ export class WorkspaceGifts {
         'The brand is unavailable.',
       );
     });
+    if (isOfficeDraftCommand(name)) {
+      requireCondition(this.opts.officeDrafts && !this.opts.live, 404, 'office_drafts_off', 'Office gift preparation is unavailable.');
+      return executeOfficeDraft(this.db, this.provider, w, name, raw);
+    }
     switch (name) {
       case 'gifts.status':
         return this.status(w, b, actor.owner && actor.kind === 'session',actor.kind==='session');
@@ -292,6 +299,7 @@ export class WorkspaceGifts {
       return {
         currency: 'USD',
         canManage: manage,
+        ...(manage && this.opts.officeDrafts && !this.opts.live ? { officeDrafts: true } : {}),
         eligibility,
         available: balance,
         reserved: visibleLots.reduce((n, l) => n + l.reserved, 0),
@@ -935,6 +943,7 @@ export function configuredWorkspaceGifts(
   const days = integer(env.FLOCKLETTER_GIFT_WAIT_DAYS);
   return new WorkspaceGifts(db, provider, {
     live: provider.live,
+    officeDrafts: config.environment !== 'production' && !provider.live,
     email:configuredGiftNotificationEmail(config,env),
     waitMs: days === null ? null : days * day,
     monthlyCap: integer(env.FLOCKLETTER_GIFT_PROBATION_CENTS),

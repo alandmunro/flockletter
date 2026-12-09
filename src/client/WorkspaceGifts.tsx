@@ -1,3 +1,5 @@
+import { OfficeGiftPreparation } from './OfficeGiftPreparation.js';
+import { parseDollars } from './gift-amount.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type {
   GiftAlertPreferences,
@@ -29,6 +31,7 @@ type Campaign = {
 };
 type Status = {
   canManage: boolean;
+  officeDrafts?: boolean;
   eligibility: { eligible: boolean; reasons: string[]; brokerRequired?: boolean };
   closed: boolean;
   available: number;
@@ -135,13 +138,6 @@ function GiftRecipientReport({ campaign: c }: { campaign: Campaign }) {
       <button onClick={download}>Export recipient CSV</button>
     </details>
   );
-}
-
-function parseDollars(value: string) {
-  if (!/^\d{1,6}(?:\.\d{1,2})?$/.test(value)) return 0;
-  const [whole, fraction = ''] = value.split('.');
-  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-  return cents <= 10_000_000 ? cents : 0;
 }
 
 function Dollars({
@@ -864,6 +860,7 @@ function GiftDashboard({ api, brandId }: Props) {
               ))}
             </ul>
           )}
+          {canManage && status.officeDrafts && !status.closed && <OfficeGiftPreparation api={api} brandId={brandId} />}
           {canManage && status.ownerNotifications && (
             <GiftAlerts
               key={JSON.stringify(status.ownerNotifications.preferences)}
