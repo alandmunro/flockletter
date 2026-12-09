@@ -67,7 +67,8 @@ type Ports = {
     lots: Lot[],
     extra: number,
   ) => Promise<{ eligible: boolean; brokerRequired: boolean }>;
-  purchase: (key: string, face: number) => Promise<{ id: string; url: string | null; state: string }>;
+  preparePurchase: (sql: Sql, key: string, face: number) => Promise<Lot>;
+  checkout: (lot: Lot) => Promise<{ id: string; url: string | null; state: string }>;
   purchaseId: (key: string) => string;
 };
 
@@ -184,7 +185,7 @@ export async function executeOfficeHandoff(
     });
   if (name === 'gifts.officeFund') {
     const { expectedFace, operationKey } = commands[name].schema.parse(raw);
-    const intent = await transaction(async (sql, d) => {
+    const lot = await transaction(async (sql, d) => {
       requireCondition(!d.campaign_id, 409, 'office_launched', 'This campaign has already launched.');
       const { pending, quote } = await funding(sql, d);
       requireCondition(
@@ -193,7 +194,7 @@ export async function executeOfficeHandoff(
         'office_quote_changed',
         'Refresh the funding summary before checkout.',
       );
-      if (pending) return pending;
+      if (pending) return ports.preparePurchase(sql, pending.key, pending.face);
       const issues = officeDraftIssues(d.content, await ports.gateway.products(d.content.face));
       requireCondition(!issues.length, 422, 'office_draft_review', issues.join(' '));
       const next = { key: ports.purchaseId(id + operationKey), face: expectedFace };
@@ -201,9 +202,9 @@ export async function executeOfficeHandoff(
         id,
         JSON.stringify(next),
       ]);
-      return next;
+      return ports.preparePurchase(sql, next.key, next.face);
     });
-    return ports.purchase(intent.key, intent.face);
+    return ports.checkout(lot);
   }
   if (name === 'gifts.officeLaunch') {
     const { brokerConfirmed } = commands[name].schema.parse(raw);

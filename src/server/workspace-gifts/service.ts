@@ -193,7 +193,8 @@ export class WorkspaceGifts {
       return executeOfficeHandoff({db:this.db,gateway:this.provider,origin:this.opts.officeOrigin,now:()=>this.now(),
         coverage:this.opts.officeCoverage,mail:this.opts.officeMail,
         eligibility:(sql,lots,extra)=>this.eligibility(sql,w,b,lots,extra),
-        purchase:(key,face)=>this.purchase(w,b,key,face), purchaseId:key=>operationId(w,b,key)},w,name,raw);
+        preparePurchase:(sql,key,face)=>this.preparePurchase(sql,w,b,key,face),
+        checkout:lot=>this.openCheckout(w,lot), purchaseId:key=>operationId(w,b,key)},w,name,raw);
     }
     if (isOfficeDraftCommand(name)) {
       requireCondition(this.opts.officeDrafts && !this.opts.live, 404, 'office_drafts_off', 'Office gift preparation is unavailable.');
@@ -371,47 +372,52 @@ export class WorkspaceGifts {
       };
     });
   }
-  private async purchase(w: string, b: string, k: string, face: number) {
-    const id = operationId(w, b, k);
-    const lot = await this.tx(w, async (sql) => {
-      const now = this.now();
+  private async preparePurchase(sql: Sql, w: string, b: string, key: string, face: number) {
+    const id = operationId(w, b, key);
+    const now = this.now();
+    requireCondition(
+      !(await one(sql, 'closure', 'closed')) && !giftServiceEnded(await retentionServiceEndSql(sql,w,undefined,now),now),
+      409,
+      'gift_closed',
+      'Workspace gifting is closed.',
+    );
+    const old = await one(sql, 'lot', id);
+    if (old) {
       requireCondition(
-        !(await one(sql, 'closure', 'closed')) && !giftServiceEnded(await retentionServiceEndSql(sql,w,undefined,now),now),
+        old.face === face && old.brand === b,
         409,
-        'gift_closed',
-        'Workspace gifting is closed.',
+        'gift_terms_changed',
+        'The original purchase amount differs.',
       );
-      const old = await one(sql, 'lot', id);
-      if (old) {
-        requireCondition(
-          old.face === face && old.brand === b,
-          409,
-          'gift_terms_changed',
-          'The original purchase amount differs.',
-        );
-        return old;
-      }
-      const fee = feeFor(face);
-      const l: Lot = {
-        id,
-        brand: b,
-        account: this.provider.account,
-        live: this.opts.live === true,
-        face,
-        fee,
-        total: face + fee,
-        created: this.now().toISOString(),
-        state: 'checkout',
-        spent: 0,
-        reserved: 0,
-        returned: 0,
-        disputed: 0,
-        lost: 0,
-        disputes: {},
-      };
-      await put(sql, w, 'lot', id, l);
-      return l;
-    });
+      return old;
+    }
+    const fee = feeFor(face);
+    const l: Lot = {
+      id,
+      brand: b,
+      account: this.provider.account,
+      live: this.opts.live === true,
+      face,
+      fee,
+      total: face + fee,
+      created: this.now().toISOString(),
+      state: 'checkout',
+      spent: 0,
+      reserved: 0,
+      returned: 0,
+      disputed: 0,
+      lost: 0,
+      disputes: {},
+    };
+    await put(sql, w, 'lot', id, l);
+    return l;
+  }
+  private async purchase(w: string, b: string, key: string, face: number) {
+    const lot = await this.tx(w, sql => this.preparePurchase(sql, w, b, key, face));
+    return this.openCheckout(w, lot);
+  }
+  private async openCheckout(w: string, lot: Lot) {
+    const id = lot.id;
     if (lot.state !== 'checkout') return { id, url: null, state: lot.state };
     const checkout = await this.provider.checkout(w, lot);
     await this.tx(w, async (sql) => {

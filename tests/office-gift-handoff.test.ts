@@ -117,10 +117,16 @@ it('funds the shortfall, freezes ten offers, hands out eight scannable inserts a
       total: 55000,
     });
     const fund = { ...bind, expectedFace: 50000, operationKey: randomUUID() };
+    checkout.mockRejectedValueOnce(Error('Checkout response interrupted'));
+    await expect(service.execute('gifts.officeFund', fund, owner)).rejects.toThrow('interrupted');
+    const interrupted = await plan();
+    expect(interrupted.purchaseId).toBeDefined();
+    const persisted = await db.read(workspaceId, (sql) => one(sql, 'lot', interrupted.purchaseId!));
+    expect(persisted).toMatchObject({ state: 'checkout', face: 50000, total: 55000 });
     const bought = (await service.execute('gifts.officeFund', fund, owner)) as { id: string };
     const resumed = await service.execute('gifts.officeFund', { ...fund, operationKey: randomUUID() }, owner);
     expect(resumed).toMatchObject({ id: bought.id });
-    expect(checkout.mock.calls.map(([, lot]) => lot.id)).toEqual([bought.id, bought.id]);
+    expect(checkout.mock.calls.map(([, lot]) => lot.id)).toEqual([bought.id, bought.id, bought.id]);
     const payload = JSON.stringify({
       id: 'evt_office',
       type: 'checkout.session.completed',
