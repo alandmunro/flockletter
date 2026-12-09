@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import pg from 'pg';
@@ -39,8 +40,9 @@ describe('migration ledger, hot indexes, and paid operations exemption', () => {
     const db = new Database(fixture.url, 1);
     try {
       await admin.connect();
-      const recorded = await admin.query<{ count: string }>('SELECT count(*) FROM flockletter_customer_jobs.schema_migrations');
-      expect(Number(recorded.rows[0]?.count)).toBe(54);
+      const migrationFiles = await readdir(new URL('../migrations/', import.meta.url));
+      const recorded = await admin.query<{ name: string }>('SELECT name FROM flockletter_customer_jobs.schema_migrations ORDER BY name');
+      expect(recorded.rows.map(row => row.name)).toEqual(migrationFiles.filter(name => /^\d{3}_.+\.sql$/.test(name)).sort());
 
       const indexes = await admin.query<{ indexname: string }>(
         `SELECT indexname FROM pg_indexes WHERE indexname = ANY($1::text[])`,
