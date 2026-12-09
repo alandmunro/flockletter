@@ -1,6 +1,6 @@
 import {configuredGiftDelivery} from './workspace-gifts/delivery.js';
 import {configuredWorkspaceGifts} from './workspace-gifts/service.js';
-import {isOfficeDraftCommand, type WorkspaceGiftCommand} from '../shared/workspace-gifts.js';
+import {isOfficeHandoffCommand, isOfficeDraftCommand, type WorkspaceGiftCommand} from '../shared/workspace-gifts.js';
 import { annualClaim,dispatchBrand } from './date-automations/dispatch.js';
 import { eachDateBrand, planBrand } from './date-automations/planner.js';
 import { DateAutomations } from './date-automations/service.js';
@@ -318,11 +318,13 @@ export class CustomerWorkflows {
   async execute(name:CommandName,raw:unknown,actor:Actor):Promise<unknown> {
     if(!this.owns(name))return undefined;
     requireCondition(!this.closing,503,'worker_draining','The service is restarting. Retry with the same operation key.');
-    if (isOfficeDraftCommand(name)) {
+    if (isOfficeDraftCommand(name) || isOfficeHandoffCommand(name)) {
       requireCondition(this.gifts,503,'gifting_off','Workspace gifting is unavailable.');
       requireCondition(actor.kind==='session' && actor.owner && await this.identity.isOwner(actor.userId,actor.workspaceId),
         403,'owner_required','Office gift drafts require a current workspace owner.');
-      return this.gifts.execute(name, raw, actor);
+      const result=await this.gifts.execute(name, raw, actor);
+      if(name==='gifts.officeLaunch' || name==='gifts.officeFund')await this.wake(actor.workspaceId);
+      return result;
     }
     const mutation=commands[name].mutation;
     if(name.startsWith('infrastructure.')||name.startsWith('senderSetup.')||name.startsWith('delivery.')&&!['delivery.list','delivery.outcomes','delivery.contactOutcomes','delivery.testDetails'].includes(name))await this.hydrateInfrastructure(actor.workspaceId);

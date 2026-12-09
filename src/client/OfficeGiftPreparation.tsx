@@ -1,3 +1,4 @@
+import { OfficeHandoff } from './OfficeHandoff.js';
 import { useRef, useState } from 'react';
 import { parseDollars } from './gift-amount.js';
 import { operationKey } from './api.js';
@@ -18,6 +19,7 @@ import {
 type Props = {
   api: { call<T>(name: WorkspaceGiftCommand, input: unknown): Promise<T> };
   brandId: string;
+  refreshBalances:()=>Promise<void>;
 };
 type Review = { version: number; issues: string[]; products: OfficeProduct[] };
 const blank = (): OfficeDraft => ({
@@ -37,7 +39,7 @@ const person = (): OfficePerson => ({
   distinctName: false,
 });
 
-export function OfficeGiftPreparation({ api, brandId }: Props) {
+export function OfficeGiftPreparation({ api, brandId, refreshBalances }: Props) {
   const [summaries, setSummaries] = useState<DraftSummary[]>();
   const [draft, setDraft] = useState<OfficeDraft>(blank);
   const [id, setId] = useState(() => crypto.randomUUID() as string);
@@ -45,6 +47,7 @@ export function OfficeGiftPreparation({ api, brandId }: Props) {
   const [amount, setAmount] = useState('50.00');
   const [catalog, setCatalog] = useState<OfficeProduct[]>();
   const [review, setReview] = useState<Review>();
+  const [launched,setLaunched] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -79,6 +82,7 @@ export function OfficeGiftPreparation({ api, brandId }: Props) {
     const content = saved?.content ?? blank();
     setId(saved?.id ?? crypto.randomUUID());
     setVersion(saved?.version ?? 0);
+    setLaunched(Boolean(saved?.campaignId));
     setDraft(content);
     setAmount((content.face / 100).toFixed(2));
     setCatalog(undefined);
@@ -153,6 +157,7 @@ export function OfficeGiftPreparation({ api, brandId }: Props) {
               </select>
             </label>
           )}
+          <fieldset disabled={launched}><legend>{launched?'Launched campaign terms':'Campaign details'}</legend>
           <label className="wg-field">
             Office campaign title
             <input value={draft.title} maxLength={100} onChange={(e) => change({ title: e.target.value })} />
@@ -419,6 +424,7 @@ export function OfficeGiftPreparation({ api, brandId }: Props) {
               Review saved draft
             </button>
           </div>
+          </fieldset>
           {review && (
             <div role="status">
               <h3>{review.issues.length ? 'Needs review' : 'Ready for funding review'}</h3>
@@ -431,6 +437,7 @@ export function OfficeGiftPreparation({ api, brandId }: Props) {
               ))}
             </div>
           )}
+          {!dirty && (launched || (review && !review.issues.length)) && <OfficeHandoff key={id+':'+version} api={api} brandId={brandId} id={id} version={version} refreshBalances={refreshBalances} onLaunch={()=>setLaunched(true)}/>}
         </fieldset>
       )}
     </section>

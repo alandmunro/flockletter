@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
-import { officeDraftIssues, type SavedOfficeDraft } from '../src/shared/office-gift-draft.js';
+import { officeDraftIssues, type OfficeDeliveryState, type SavedOfficeDraft } from '../src/shared/office-gift-draft.js';
 import { rejectOptionalCookies } from './browser-cookie-choice.js';
 import { workspaceGiftCommands, type WorkspaceGiftCommand } from '../src/shared/workspace-gifts.js';
 
@@ -62,6 +62,9 @@ try {
     memberHasGrant = true;
   let noticePreferences = { lowCredit: true, campaignEnded: true };
   let office: SavedOfficeDraft | undefined;
+  const officeCampaign = randomUUID();
+  let officePaid = false, officePending = false, officeLaunched = false, showOfficeReport = true;
+  const delivery = new Map<string, OfficeDeliveryState>();
   let rewardUrl = 'https://rewards.tremendous.com/proof';
   const mutations: { name: string; key: string }[] = [];
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -216,7 +219,12 @@ try {
           purchases: managing
             ? [{ id: purchase, face: 5005, total: 5506, state: reconciled ? 'funded' : 'checkout' }]
             : [],
-          campaigns:
+          campaigns: officeLaunched && managing && showOfficeReport && office ? [{
+            id:officeCampaign,title:office.content.title,office:true,face:5000,offered:10,claimed:1,expired:0,
+            open:9,reserved:45000,spent:5000,fees:500,released:0,expiresAt:'2027-01-20T17:00:00.000Z',
+            recipients:office.content.people.map((p,i)=>({id:p.id,label:p.name,state:i?'offered':'claimed',
+              claimedAt:i?null:'2026-12-21T17:10:00.000Z'}))
+          }] :
             launched && managing
               ? [
                   {
@@ -258,6 +266,29 @@ try {
         assert(office && office.version === input.version);
         return json({result:{version:office.version,issues:officeDraftIssues(office.content,products),
           products:products.filter(p=>office!.content.products.includes(p.id))}});
+      case 'gifts.officePlan':
+        assert(office && input.id===office.id && input.version===office.version);
+        return json({result:{required:50000,available:officePaid&&!officeLaunched?50000:0,
+          shortfall:officePaid?0:50000,purchaseFace:officePaid?0:50000,fee:officePaid?0:5000,total:officePaid?0:55000,
+          ...(officePending?{purchaseId:purchase}:{}),eligible:true,brokerRequired:true,campaignId:officeLaunched?officeCampaign:null,
+          recipients:officeLaunched?office.content.people.map(p=>({...p,delivery:delivery.get(p.id)??'ready',revision:null,state:'offered'})):[]}});
+      case 'gifts.officeFund':
+        assert.equal(input.expectedFace,50000);officePending=true;
+        return json({result:{id:purchase,url:'https://checkout.stripe.com/proof',state:'checkout'}});
+      case 'gifts.officeLaunch':
+        assert(officePaid && input.brokerConfirmed);officeLaunched=true;
+        return json({result:{campaignId:officeCampaign}});
+      case 'gifts.officePrint':
+        assert(office && officeLaunched);
+        assert.equal(input.people.length,8);
+        return json({result:{cards:input.people.map((id:string)=>{
+          const p=office!.content.people.find(p=>p.id===id);assert(p?.method==='print');delivery.set(id,'prepared');
+          return {name:p.name,note:office!.content.note,sender:office!.content.sender,face:5000,
+            expires:'2027-01-20T17:00:00.000Z',qr:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='};
+        })}});
+      case 'gifts.officeEmail':
+        assert(office?.content.people.some(p=>p.id===input.personId && p.method==='email'));
+        delivery.set(input.personId,'accepted');return json({result:{state:'accepted'}});
       case 'gifts.notificationPreferences':
         assert.equal(input.lowCredit, false);
         assert.equal(input.campaignEnded, true);
@@ -272,6 +303,7 @@ try {
         return json({ result: { url: 'https://checkout.stripe.com/proof' } });
       case 'gifts.reconcile':
         assert.equal(input.purchaseId, purchase);
+        if(officePending){officePaid=true;officePending=false;return json({result:{}});}
         reconciled = true;
         return json({ result: {} });
       case 'gifts.catalog':
@@ -343,6 +375,44 @@ try {
   assert.equal(await prep.getByLabel('Sender display name').inputValue(),'Alex');
   await prep.getByText('10 teammates · $50.00 each · 30 days',{exact:true}).waitFor();
   assert.deepEqual(mutations.map(m=>m.name),['gifts.saveOfficeDraft']);
+  assert(await button('Launch and reserve $500.00').isDisabled());
+  await button('Buy gift credit · $550.00').click();
+  await page.waitForURL('https://checkout.stripe.com/proof');
+  await page.goto(origin+'/?gifts=1&brand='+brand);
+  await button('Prepare an office gift').click();
+  await prep.getByLabel('Saved office drafts').selectOption({label:'Christmas gifts'});
+  await button('Review saved draft').click();
+  await button('Resume checkout · $550.00').waitFor();
+  await button('Check existing payment').click();
+  await prep.getByLabel('My broker approved these thank-you gifts').check();
+  await button('Launch and reserve $500.00').click();
+  await button('Prepare 8 print inserts').waitFor();
+  const popupReady=page.waitForEvent('popup');
+  await button('Prepare 8 print inserts').click();
+  const inserts=await popupReady;
+  await inserts.getByRole('button',{name:'Print and seal these cards'}).waitFor();
+  assert.equal(await inserts.locator('article').count(),8);
+  assert.equal(await inserts.getByRole('img',{name:'Private gift invitation'}).count(),8);
+  assert.equal(await inserts.evaluate(()=>window.opener),null);
+  await inserts.close();
+  for(const name of ['Rowan','Sky']){
+    await button('Send or retry for '+name).click();
+    await prep.locator('li').filter({hasText:name+' · email · accepted'}).waitFor();
+  }
+  const officeReport=page.locator('article').filter({has:page.getByRole('heading',{name:'Christmas gifts'})});
+  await officeReport.getByText('Recipient results (10)').click();
+  await officeReport.getByText(/9 open.*55.00/).waitFor();
+  const csvReady=page.waitForEvent('download');
+  await officeReport.getByRole('button',{name:'Export recipient CSV'}).click();
+  const officeCsv=await csvReady;
+  const exported=await readFile((await officeCsv.path())!,'utf8');
+  const rows=exported.split('\r\n');assert.equal(rows.length,11);
+  assert(rows[0]!.includes('"Spent (USD)","Reserved (USD)","Returned to credit (USD)"'));
+  assert(rows[1]!.includes('"claimed","2026-12-21T17:10:00.000Z","2027-01-20T17:00:00.000Z","$55.00","50.00","0.00","0.00"'));
+  assert(rows.slice(2).every(row=>row.endsWith('"0.00","50.00","0.00"')));
+  assert(!/token=|https:|data:image/.test(exported));
+  showOfficeReport=false;
+  console.log('Office funding, checkout recovery, launch, eight private inserts, two email handoffs and ten-row CSV verified in Chromium.');
   await page.reload();
   await page.getByLabel('Gift brand').selectOption(brand);
   await page.getByLabel('Low gift credit', { exact: true }).uncheck();

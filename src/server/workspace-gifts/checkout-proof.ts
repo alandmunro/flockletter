@@ -183,7 +183,7 @@ async function run(db: Database, provider: WorkspaceGiftProvider, setBlocker: (s
   if (beforeClose.lot.state !== 'refunded') {
     if (!beforeClose.closed) {
       const released = await gifts.execute('gifts.status', { brandId }, owner);
-      check('available' in released && released.available === 500 && released.reserved === 0 && released.spent === 500);
+      check('reserved' in released && released.available === 500 && released.reserved === 0 && released.spent === 500);
     }
     await gifts.execute('gifts.close', { brandId, operationKey: campaignId }, owner);
   }

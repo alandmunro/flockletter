@@ -268,6 +268,18 @@ export class GiftFunding {
     verified(funding_source.id === source);
   }
 
+  async coversOfficeOffers(additional: number, readOrderBalance: () => Promise<unknown>) {
+    verified(!this.live);
+    return this.platform.store.transaction(this.scope, async records => {
+      // The caller serializes sandbox reservations through commit. Read liability before
+      // the balance so a concurrently settled claim cannot be counted twice as available.
+      const liability = cents.parse(await records.giftLiability());
+      const {funding_source: balance} = z.object({funding_source: balanceSource}).parse(await readOrderBalance());
+      verified(balance.id === this.expectedBalance);
+      return balance.meta.available_cents >= liability + this.buffer + cents.parse(additional);
+    });
+  }
+
   async status() {
     try {
       return await this.platform.store.transaction(

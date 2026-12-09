@@ -29,6 +29,7 @@ export type OfficeDraft = z.infer<typeof officeDraft>;
 export type OfficePerson = z.infer<typeof person>;
 export type OfficeProduct = { id: string; name: string };
 export type SavedOfficeDraft = {
+  campaignId?: string | null;
   id: string;
   version: number;
   content: OfficeDraft;
@@ -113,3 +114,11 @@ export function readOfficeRoster(bytes: Uint8Array): OfficePerson[] {
     return parsed.data;
   });
 }
+
+export type OfficeDeliveryState = 'ready' | 'prepared' | 'submitting' | 'unknown' | 'accepted' | 'failed' | 'suppressed';
+export type OfficePlan = {
+  available: number; required: number; shortfall: number; purchaseFace: number; fee: number; total: number;
+  purchaseId?: string; campaignId: string | null; eligible: boolean; brokerRequired: boolean;
+  recipients: { id: string; name: string; method: 'print' | 'email'; delivery: OfficeDeliveryState; revision:string|null; state: string }[];
+};
+export type OfficePrintCard = { name: string; note: string; sender: string; face: number; expires: string; qr: string };

@@ -16,6 +16,7 @@ type Person = { id: string; label: string };
 type Product = { id: string; name: string };
 type Purchase = { id: string; face: number; total: number; state: string };
 type Campaign = {
+  office?:boolean; face?:number;
   id: string;
   title: string;
   offered: number;
@@ -78,7 +79,7 @@ function GiftRecipientReport({ campaign: c }: { campaign: Campaign }) {
   const cost = c.claimed ? money((c.spent + (c.fees ?? 0)) / c.claimed) : '—';
   function download() {
     const rows = [
-      ['Campaign', 'Recipient', 'Status', 'Claimed at (UTC)', 'Expires (UTC)', 'Cost per claim (USD)'],
+      ['Campaign', 'Recipient', 'Status', 'Claimed at (UTC)', 'Expires (UTC)', 'Cost per claim (USD)', ...(c.office?['Spent (USD)','Reserved (USD)','Returned to credit (USD)']:[])],
       ...people.map((p) => [
         c.title,
         p.label ?? p.id,
@@ -86,6 +87,11 @@ function GiftRecipientReport({ campaign: c }: { campaign: Campaign }) {
         p.claimedAt ?? '',
         p.expires ?? c.expiresAt ?? '',
         cost,
+        ...(c.office ? [
+          p.state==='claimed' ? (c.face!/100).toFixed(2) : '0.00',
+          ['offered','pending'].includes(p.state) ? (c.face!/100).toFixed(2) : '0.00',
+          ['expired','canceled'].includes(p.state) ? (c.face!/100).toFixed(2) : '0.00',
+        ]:[]),
       ]),
     ];
     const blob = new Blob(['\uFEFF', rows.map((row) => row.map(csvCell).join(',')).join('\r\n')], {
@@ -584,7 +590,7 @@ function OfferLink({
           }}
         >
           <option value="">Choose a campaign</option>
-          {status.campaigns.map((c) => (
+          {status.campaigns.filter((c) => !c.office).map((c) => (
             <option value={c.id} key={c.id}>
               {c.title}
             </option>
@@ -860,7 +866,7 @@ function GiftDashboard({ api, brandId }: Props) {
               ))}
             </ul>
           )}
-          {canManage && status.officeDrafts && !status.closed && <OfficeGiftPreparation api={api} brandId={brandId} />}
+          {canManage && status.officeDrafts && !status.closed && <OfficeGiftPreparation api={api} brandId={brandId} refreshBalances={refresh} />}
           {canManage && status.ownerNotifications && (
             <GiftAlerts
               key={JSON.stringify(status.ownerNotifications.preferences)}
@@ -948,7 +954,7 @@ function GiftDashboard({ api, brandId }: Props) {
               </>
             )}
           </section>
-          {canManage && status.campaigns.length > 0 && (
+          {canManage && status.campaigns.some((c) => !c.office) && (
             <OfferLink api={api} brandId={brandId} status={status} busy={busy} run={run} />
           )}
           <section className="wg-card" id="workspace-gift-ledger">
