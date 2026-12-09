@@ -277,6 +277,17 @@ describe("sandbox gift funding", () => {
     expect(vendor.attempts).toBe(0);
   });
 
+  it('checks settled funds from the ordering account against every reservation and the buffer', async () => {
+    const balance = (available: number, id = balanceId) => async () => ({
+      funding_source: { id, method: 'balance', status: 'active', usage_permissions: ['api_orders'],
+        meta: { currency_code: 'USD', available_cents: available, pending_cents: 50_000 } }
+    });
+    expect(await service.coversOfficeOffers(5_000, balance(6_199))).toBe(false);
+    expect(await service.coversOfficeOffers(5_000, balance(6_200))).toBe(true);
+    await expect(service.coversOfficeOffers(0, balance(6_200, 'OTHERBALANCE'))).rejects.toThrow();
+    expect(vendor.attempts).toBe(0);
+  });
+
   it("fails closed outside staging, on unauthorized sessions, incorrect private sources or unverified balances", async () => {
     expect(configured({ APP_ENV: "production" })).toBeNull();
     expect(

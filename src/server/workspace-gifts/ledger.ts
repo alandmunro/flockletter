@@ -27,7 +27,11 @@ export function inputHash(t: LaunchTerms) {
     ]),
   );
 }
-export async function reserve(sql: Sql, w: string, t: LaunchTerms, people: GiftPerson[], now = new Date(), provenance?: {live:boolean; account:string}) {
+export async function lockSandboxReservations(sql: Sql) {
+  await sql.query("SELECT pg_advisory_xact_lock(804461792,56)");
+}
+export async function reserve(sql: Sql, w: string, t: LaunchTerms, people: GiftPerson[], now = new Date(), provenance?: {live:boolean; account:string; office?:true}) {
+  if (provenance && !provenance.live) await lockSandboxReservations(sql);
   const prior = await one(sql, 'campaign', t.operationKey);
   if (prior) {
     requireCondition(
@@ -115,6 +119,7 @@ export function offerPath(workspace: string, o: GiftOffer) {
   return '/workspace-gift.html#' + new URLSearchParams({ workspace, offer: o.id, token: o.secret });
 }
 export async function reservedGiftLink(sql: Sql, w: string, brand: string, campaign: string, person: string) {
+  if ((await one(sql,'campaign',campaign))?.office) return null;
   const o = (await all(sql, 'offer')).find(
     (o) => o.brand === brand && o.campaign === campaign && o.person === person,
   );

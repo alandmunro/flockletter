@@ -33,6 +33,7 @@ export type Lot = {
   disputes: Record<string, { amount: number; state: string; opened: string }>;
 };
 export type GiftCampaign = {
+  office?: true;
   id: string;
   brand: string;
   title: string;

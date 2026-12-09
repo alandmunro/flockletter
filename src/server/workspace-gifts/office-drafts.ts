@@ -51,11 +51,13 @@ export async function executeOfficeDraft(
           version: number;
           same_key: boolean;
           same_content: boolean;
+          campaign_id: string | null;
         }>(
-          'SELECT version, last_operation=$2 AS same_key, content=$3::jsonb AS same_content FROM office_gift_drafts WHERE id=$1',
+          'SELECT campaign_id, version, last_operation=$2 AS same_key, content=$3::jsonb AS same_content FROM office_gift_drafts WHERE id=$1',
           [id, operationKey, document],
         )
       ).rows[0];
+      requireCondition(!prior?.campaign_id,409,'office_already_launched','This launched campaign is frozen.');
       if (prior?.same_key) {
         requireCondition(
           prior.same_content && prior.version === version + 1,
@@ -91,13 +93,13 @@ export async function executeOfficeDraft(
     input.brandId,
     async (sql) =>
       (
-        await sql.query<SavedOfficeDraft>('SELECT id, version, content FROM office_gift_drafts WHERE id=$1', [
+        await sql.query<SavedOfficeDraft>('SELECT id, version, content, campaign_id AS "campaignId" FROM office_gift_drafts WHERE id=$1', [
           input.id,
         ])
       ).rows[0],
   );
   requireCondition(draft, 404, 'office_draft_unavailable', 'This office draft is unavailable.');
-  if (name === 'gifts.officeDraft') return draft;
+  if (name === 'gifts.officeDraft') return {id:draft.id,version:draft.version,content:draft.content,...(draft.campaignId?{campaignId:draft.campaignId}:{})};
   requireCondition(
     'version' in input && draft.version === input.version,
     409,
