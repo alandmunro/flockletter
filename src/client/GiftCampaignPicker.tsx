@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Api } from './api.js';
 
-type Campaign = { id: string; title: string; face: number; open: number; expiresAt: string };
+type Campaign = { office?: boolean; id: string; title: string; face: number; open: number; expiresAt: string };
 export function GiftCampaignPicker({
   api,
   brandId,
@@ -21,7 +21,7 @@ export function GiftCampaignPicker({
       .call<{ campaigns: Campaign[] }>('gifts.status', { brandId })
       .then((data) => {
         if (active)
-          setCampaigns(data.campaigns.filter((c) => c.open > 0 && Date.parse(c.expiresAt) > Date.now()));
+          setCampaigns(data.campaigns.filter((c) => !c.office && c.open > 0 && Date.parse(c.expiresAt) > Date.now()));
       })
       .catch(() => {
         if (active) setError('Funded gift campaigns could not be loaded.');

@@ -73,6 +73,16 @@ For each case record UTC time, serving SHA, fixture or approved recipient alias,
 
 **Live gate.** Record owner acceptance of prepaid-credit legal/refund terms, lot and fee allocation, dispute exposure, eligibility and broker confirmation, prior rollout gates or a decision changing their order, production catalog/access and actual funding evidence. Verify permissions, settlement timing and recovery from partial credit or reversals before enabling automatic top-ups. The live $5 exercise needs its own owner authorization. [Decisions](../DECISIONS.md) · [Gifting requirements](PROPOSED_TEXTING_AND_GIFTING.md#gifting)
 
+### Office campaign funding and handoff on staging
+
+The owner opens a saved office draft under Gifts and reviews the current catalog. Funding and delivery shows the remaining credit needed, the fee and the amount charged. An interrupted purchase can be resumed from the same draft. The owner can also check the original payment after returning from Stripe. Launch freezes the roster and gift terms. Insufficient credit, an eligibility hold or unverified provider coverage blocks launch.
+
+Apply migrations 055 and 056 through the protected staging release process. Configure the existing sandbox gifting and operator funding settings, including the expected Tremendous balance identity and reserve buffer. The ordering credential must be able to read its own settled USD balance. Recheck coverage when releasing each print batch or email. Office handoff initiates no bank transfer.
+
+For the two inbox checks, configure a staging Resend sending credential in `FLOCKLETTER_OFFICE_GIFT_EMAIL_KEY`, its verified sender address in `FLOCKLETTER_OFFICE_GIFT_EMAIL_FROM`, and the two controlled addresses in `FLOCKLETTER_OFFICE_GIFT_TEST_INBOXES` (comma-separated). A submitted email has one recipient. An uncertain result preserves the original offer, destination and provider idempotency key. After the retry window, reconcile the original submission with the provider. The owner can correct a suppressed or definitively failed delivery in the draft.
+
+Print inserts open in a private owner tab. Fold or seal each addressed insert before handoff. “Prepared” records creation of the insert. “Accepted” records submission to the email provider. The campaign CSV includes claim time and deadline in UTC, fee-inclusive cost per claim and each person's spent, reserved and returned credit. Keep printouts and recipient links out of release evidence.
+
 ## Live $5 exercise
 
 D-071 authorizes one live $5 purchase and claim in the owner's workspace. Record each step's UTC time, serving SHA and private evidence reference in the WA-09-AT05 row above.

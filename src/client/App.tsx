@@ -109,7 +109,7 @@ function GiftBrandPage({ api, brands }: {api: Api; brands: Brand[]}) {
         {brands.map(brand => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
       </select>
     </div>
-    {chosen ? <WorkspaceGifts api={api} brandId={chosen.id}/> : <p>Choose a brand to view its gift activity.</p>}
+    {chosen ? <WorkspaceGifts key={chosen.id} api={api} brandId={chosen.id}/> : <p>Choose a brand to view its gift activity.</p>}
   </>;
 }
 function Onboarding({ api, done }: { api: Api; done: () => Promise<void> }) {

@@ -1,0 +1,52 @@
+@page {
+  size: letter;
+  margin: 17mm;
+}
+body {
+  margin: 1rem;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  color: #321923;
+  background: white;
+}
+.office-insert {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 6in;
+  padding: 14mm;
+  margin: 6mm auto;
+  border: 1px solid #b49aa4;
+  break-inside: avoid;
+}
+.office-insert h1 {
+  font:
+    normal 30px Georgia,
+    serif;
+}
+.office-insert p {
+  orphans: 3;
+  widows: 3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.office-insert img {
+  width: 44mm;
+  height: 44mm;
+  image-rendering: pixelated;
+}
+@media print {
+  body {
+    margin: 0;
+  }
+  button {
+    display: none;
+  }
+  .office-insert {
+    text-align: center;
+    margin: 0 auto;
+  }
+  .office-insert + .office-insert {
+    break-before: page;
+  }
+}

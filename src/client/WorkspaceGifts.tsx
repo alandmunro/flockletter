@@ -1,3 +1,5 @@
+import { OfficeGiftPreparation } from './OfficeGiftPreparation.js';
+import { parseDollars } from './gift-amount.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type {
   GiftAlertPreferences,
@@ -14,6 +16,7 @@ type Person = { id: string; label: string };
 type Product = { id: string; name: string };
 type Purchase = { id: string; face: number; total: number; state: string };
 type Campaign = {
+  office?:boolean; face?:number;
   id: string;
   title: string;
   offered: number;
@@ -29,6 +32,7 @@ type Campaign = {
 };
 type Status = {
   canManage: boolean;
+  officeDrafts?: boolean;
   eligibility: { eligible: boolean; reasons: string[]; brokerRequired?: boolean };
   closed: boolean;
   available: number;
@@ -75,7 +79,7 @@ function GiftRecipientReport({ campaign: c }: { campaign: Campaign }) {
   const cost = c.claimed ? money((c.spent + (c.fees ?? 0)) / c.claimed) : '—';
   function download() {
     const rows = [
-      ['Campaign', 'Recipient', 'Status', 'Claimed at (UTC)', 'Expires (UTC)', 'Cost per claim (USD)'],
+      ['Campaign', 'Recipient', 'Status', 'Claimed at (UTC)', 'Expires (UTC)', 'Cost per claim (USD)', ...(c.office?['Spent (USD)','Reserved (USD)','Returned to credit (USD)']:[])],
       ...people.map((p) => [
         c.title,
         p.label ?? p.id,
@@ -83,6 +87,11 @@ function GiftRecipientReport({ campaign: c }: { campaign: Campaign }) {
         p.claimedAt ?? '',
         p.expires ?? c.expiresAt ?? '',
         cost,
+        ...(c.office ? [
+          p.state==='claimed' ? (c.face!/100).toFixed(2) : '0.00',
+          ['offered','pending'].includes(p.state) ? (c.face!/100).toFixed(2) : '0.00',
+          ['expired','canceled'].includes(p.state) ? (c.face!/100).toFixed(2) : '0.00',
+        ]:[]),
       ]),
     ];
     const blob = new Blob(['\uFEFF', rows.map((row) => row.map(csvCell).join(',')).join('\r\n')], {
@@ -135,13 +144,6 @@ function GiftRecipientReport({ campaign: c }: { campaign: Campaign }) {
       <button onClick={download}>Export recipient CSV</button>
     </details>
   );
-}
-
-function parseDollars(value: string) {
-  if (!/^\d{1,6}(?:\.\d{1,2})?$/.test(value)) return 0;
-  const [whole, fraction = ''] = value.split('.');
-  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-  return cents <= 10_000_000 ? cents : 0;
 }
 
 function Dollars({
@@ -588,7 +590,7 @@ function OfferLink({
           }}
         >
           <option value="">Choose a campaign</option>
-          {status.campaigns.map((c) => (
+          {status.campaigns.filter((c) => !c.office).map((c) => (
             <option value={c.id} key={c.id}>
               {c.title}
             </option>
@@ -864,6 +866,7 @@ function GiftDashboard({ api, brandId }: Props) {
               ))}
             </ul>
           )}
+          {canManage && status.officeDrafts && !status.closed && <OfficeGiftPreparation api={api} brandId={brandId} refreshBalances={refresh} />}
           {canManage && status.ownerNotifications && (
             <GiftAlerts
               key={JSON.stringify(status.ownerNotifications.preferences)}
@@ -951,7 +954,7 @@ function GiftDashboard({ api, brandId }: Props) {
               </>
             )}
           </section>
-          {canManage && status.campaigns.length > 0 && (
+          {canManage && status.campaigns.some((c) => !c.office) && (
             <OfferLink api={api} brandId={brandId} status={status} busy={busy} run={run} />
           )}
           <section className="wg-card" id="workspace-gift-ledger">

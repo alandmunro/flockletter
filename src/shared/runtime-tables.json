@@ -1,6 +1,7 @@
 [
   {"name":"workspaces","scope":"workspace","permissions":["SELECT","INSERT"]},
   {"name":"brands","scope":"workspace","permissions":["SELECT","INSERT","UPDATE"]},
+  {"name":"office_gift_drafts","scope":"brand","permissions":["SELECT","INSERT","UPDATE"]},
   {"name":"campaigns","scope":"workspace","permissions":["SELECT","INSERT","UPDATE"]},
   {"name":"assets","scope":"workspace","permissions":["SELECT","INSERT"]},
   {"name":"connections","scope":"workspace","permissions":["SELECT","INSERT","UPDATE"]},

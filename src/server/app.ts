@@ -158,7 +158,7 @@ export function createApp(config: Config, service?: CommandService, auth?: Authe
     const name = String(req.params.name);
     if (!isCommand(name)) throw new AppError(404, 'unknown_command', 'This command is unavailable. Check the command name and your workspace access.');
     authorize(actor, name);
-    if (name.startsWith('sms.')) res.set('Cache-Control', 'no-store');
+    if (name.startsWith('sms.') || name.startsWith('gifts.')) res.set('Cache-Control', 'no-store').set('Referrer-Policy','no-referrer');
     if (name === 'asset.uploadBatch') {
       if (activeUploads >= 2) throw new AppError(429, 'upload_busy', 'Two image batches are already being processed. Retry this batch shortly with the same keys.');
       activeUploads++;
@@ -174,6 +174,7 @@ export function createApp(config: Config, service?: CommandService, auth?: Authe
       : (name === 'campaign.previewImport' || name === 'campaign.commitImport') ? '640kb'
       : (name === 'audience.previewImport' || name === 'audience.applyPracticeImport' || name === 'audienceOnboarding.import' || name === 'audienceOnboarding.queueImport') ? csvRequestBytes
       : (name === 'campaign.create' || name === 'campaign.update') ? IMPORTED_HTML_CAMPAIGN_ENVELOPE_BYTES
+      : name === 'gifts.saveOfficeDraft' ? '2mb'
       : name.startsWith('audience.') ? '4kb'
       : '64kb';
     express.json({ limit, strict: true })(req, res, error => {

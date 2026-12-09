@@ -13,6 +13,7 @@ export class TerminalGiftOrder extends Error {
 }
 export interface GiftGateway {
   account: string;
+  officeBalance?():Promise<unknown>;
   checkout(w: string, lot: Lot): Promise<{ id: string; url: string | null; expired: boolean }>;
   payment(w: string, lot: Lot): Promise<{ payment: string; charge: string; paidAt: string } | null>;
   refund(w: string, lot: Lot, amount: number): Promise<{ id: string; amount: number }>;
@@ -281,6 +282,10 @@ export class WorkspaceGiftProvider implements GiftGateway {
         'The rewards provider needs reconciliation.',
       );
     return response.json() as Promise<unknown>;
+  }
+  async officeBalance() {
+    verify(!this.live);
+    return this.vendor('/funding_sources/BALANCE');
   }
   async products(face: number) {
     const { products } = z
