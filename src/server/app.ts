@@ -174,6 +174,7 @@ export function createApp(config: Config, service?: CommandService, auth?: Authe
       : (name === 'campaign.previewImport' || name === 'campaign.commitImport') ? '640kb'
       : (name === 'audience.previewImport' || name === 'audience.applyPracticeImport' || name === 'audienceOnboarding.import' || name === 'audienceOnboarding.queueImport') ? csvRequestBytes
       : (name === 'campaign.create' || name === 'campaign.update') ? IMPORTED_HTML_CAMPAIGN_ENVELOPE_BYTES
+      : name === 'gifts.saveOfficeDraft' ? '2mb'
       : name.startsWith('audience.') ? '4kb'
       : '64kb';
     express.json({ limit, strict: true })(req, res, error => {

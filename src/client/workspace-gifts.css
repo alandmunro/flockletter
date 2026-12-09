@@ -73,3 +73,8 @@
   outline: 3px solid #99385d;
   outline-offset: 3px;
 }
+
+.office-prep fieldset { margin: 1rem 0; min-width: 0; }
+.office-prep .office-preview { padding: 1rem; background: #fff7f8; border-inline-start: 3px solid var(--accent); }
+.office-preview p { white-space: pre-wrap; }
+.office-product { display: block; margin-block: .4rem; }
