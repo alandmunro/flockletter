@@ -19,7 +19,7 @@ import { configuredOfficeMail, executeOfficeHandoff } from './office-handoff.js'
 type Options = {
   officeMail?: ReturnType<typeof configuredOfficeMail>;
   officeOrigin?:string;
-  officeCoverage?:(additional:number)=>Promise<boolean>;
+  officeCoverage?:(additional:number, sql:Sql)=>Promise<boolean>;
   officeDrafts?: boolean;
   email?:GiftNotificationEmail;
   live: boolean;

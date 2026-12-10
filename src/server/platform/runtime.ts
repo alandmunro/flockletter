@@ -1,4 +1,4 @@
-import { GiftFunding } from '../workspace-gifts/funding.js';
+import { GiftFunding, stagingOfficeCoverage } from '../workspace-gifts/funding.js';
 import type { Config } from '../config.js';
 import type { Database } from '../db.js';
 import type { Authenticator } from '../auth.js';
@@ -34,6 +34,10 @@ export async function platformRuntime(config:Config,db:Database,auth:Authenticat
  }
  const platform=new PlatformService(db,store,{texting:customer.texting,sendingSafeguards:customer.delivery.options.safeguards,mode:selected,environment:config.environment,identity,support:customer.support,databaseName:new URL(config.databaseUrl!).pathname.slice(1),workerHeartbeat:()=>readWorkerHeartbeat(db,customer.settings.dedicated?'dedicated':'embedded'),plan:planner?.plan,signing,alerts,gaps:selected==='capture'?['Workspace-only exercise. Global customer controls require a separate operator organization, restricted database role and recent MFA.','Hosted deletion needs configured protected checkpoint storage, exact external-copy inventory and a separate offline executor.','Live support and platform email notifications remain disabled until separately activated.']:['Hosted retention signing is disabled until protected evidence and the separate planner role are configured.']});
  platform.giftFunding=GiftFunding.configured(platform,env)??undefined;
+ if(selected==='capture' && config.environment==='staging' && customer.gifts){
+   const coverage=stagingOfficeCoverage(customer.gifts.provider,env);
+   if(coverage) customer.gifts.opts.officeCoverage=coverage;
+ }
  if(platform.giftFunding && customer.gifts && config.environment==='staging'){
    const funding=platform.giftFunding, gateway=customer.gifts.provider;
    if(gateway.officeBalance) customer.gifts.opts.officeCoverage=extra=>funding.coversOfficeOffers(extra,()=>gateway.officeBalance!());
