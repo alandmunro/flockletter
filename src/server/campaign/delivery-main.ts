@@ -16,8 +16,8 @@ const ses = loadSesRuntime(process.env);
 const bindings = deliveryBindings(process.env);
 if (!bindings.length || configurationGaps(config).length)
   throw new Error('Configure the dedicated Flockletter database, identity and synthetic delivery bindings.');
-const db = new Database(config.databaseUrl!,config.databasePoolMax);
 const identity = config.localIdentity ? localIdentity() : clerkIdentity(config);
+const db = new Database(config.databaseUrl!,config.databasePoolMax,identity.isPersonalWorkspace);
 let messenger: Awaited<ReturnType<typeof startPrivateMessenger>>;
 const stop = new AbortController();
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => stop.abort());

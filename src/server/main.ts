@@ -32,10 +32,10 @@ let platform:PlatformService|undefined;
 const stop = new AbortController();
 const tasks: Promise<void>[] = [];
 if (configurationGaps(config).length === 0) {
-  const db = new Database(config.databaseUrl!,config.databasePoolMax);
+  const identity = config.localIdentity ? localIdentity() : clerkIdentity(config);
+  const db = new Database(config.databaseUrl!,config.databasePoolMax,identity.isPersonalWorkspace);
   await db.verifyBoundary();
   if((await db.pool.query('SELECT public.flockletter_restore_blocked() blocked')).rows[0]?.blocked)throw Error('Restored data remains quarantined. Complete protected checkpoint reconciliation and operator release before startup.');
-  const identity = config.localIdentity ? localIdentity() : clerkIdentity(config);
   const customer=await CustomerWorkflows.start(db,config,identity);
   await customer.engine?.verify();
   const bindings = deliveryBindings(process.env);

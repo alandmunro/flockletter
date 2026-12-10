@@ -39,6 +39,18 @@ const baseStatus: CustomerBillingStatus = {
 };
 
 describe('SubscriptionUsage', () => {
+  it('shows personal usage without offering a paid allowance', () => {
+    const status: CustomerBillingStatus = {
+      ...baseStatus, source: 'complimentary', mode: 'off', exerciseEnabled: false,
+      limits: { campaigns: null, emails: null, contacts: null, recipients: 10000, companies: null, brands: null, users: null },
+      usage: { ...baseStatus.usage, emails: 2 },
+    };
+    const html = renderToStaticMarkup(React.createElement(SubscriptionUsage, { status }));
+    expect(html).toContain('no subscription quotas');
+    expect(html).toContain('Recipient emails: 2 used, 11 reserved');
+    expect(html).not.toContain('remaining');
+  });
+
   it('renders empty markup when limits is null', () => {
     const status: CustomerBillingStatus = { ...baseStatus, limits: null };
     const html = renderToStaticMarkup(React.createElement(SubscriptionUsage, { status }));

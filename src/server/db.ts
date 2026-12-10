@@ -3,12 +3,12 @@ import { AppError,requireCondition } from './errors.js';
 import { verifyRuntimeBoundary } from './runtime-boundary.mjs';
 import type { PoolClient } from 'pg';
 
-export type Sql = Pick<PoolClient, 'query'>;
+export type Sql = Pick<PoolClient, 'query'> & { isPersonalWorkspace?: () => Promise<boolean> };
 export class Database {
   readonly pool: pg.Pool;
   private readonly disconnects = new Set<Promise<void>>();
   private boundaryVerifiedAt = 0;
-  constructor(connectionString: string, maxConnections=5) {
+  constructor(connectionString: string, maxConnections=5, private readonly isPersonalWorkspace?: (workspace: string) => Promise<boolean>) {
     if(!Number.isSafeInteger(maxConnections)||maxConnections<1||maxConnections>5)throw Error('Database pool size is outside the supported budget.');
     this.pool = new pg.Pool({ connectionString, max: maxConnections, connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000, statement_timeout: 10000 });
     this.pool.on('error', error => {
@@ -37,7 +37,13 @@ export class Database {
       await client.query(readOnly?'BEGIN READ ONLY':'BEGIN');
       await client.query("SELECT set_config('app.workspace_id', $1, true)", [workspaceId]);
       requireCondition(!(await client.query('SELECT public.flockletter_retention_blocked($1) blocked',[workspaceId])).rows[0]?.blocked,410,'workspace_retention_blocked','This workspace is erased or quarantined. Protected recovery review is required.');
-      const value = await action(client);
+      // Bind the directory check to this tenant and transaction, never to a pooled client.
+      const check = this.isPersonalWorkspace;
+      let personal: Promise<boolean> | undefined;
+      const value = await action(check ? {
+        query: client.query.bind(client),
+        isPersonalWorkspace: () => personal ??= check(workspaceId),
+      } : client);
       await client.query('COMMIT');
       return value;
     } catch (error) {

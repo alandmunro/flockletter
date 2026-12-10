@@ -96,7 +96,7 @@ export class ResendSenderSetup {
  }
  async tick(workspace:string,brand?:string,retryFailed=false){
   if(!this.options.enabled||!this.options.port)return;
-  if(!brand){const brands=(await this.db.read(workspace,sql=>sql.query<{id:string}>('SELECT id FROM brands ORDER BY id LIMIT 5'))).rows;for(const item of brands)await this.tick(workspace,item.id);return;}
+  if(!brand){const brands=(await this.db.read(workspace,sql=>sql.query<{id:string}>('SELECT id FROM brands ORDER BY id'))).rows;for(const item of brands)await this.tick(workspace,item.id);return;}
   const work=await locked(this.db,workspace,async sql=>{
    await sql.query("SELECT set_config('app.intake_brand_id',$1,true)",[brand]);
    const row=(await sql.query<Row>("SELECT * FROM customer_resend_senders WHERE ($1::uuid IS NULL OR brand_id=$1) AND state IN('queued','creating','configuring','awaiting_dns','verified') AND (state='queued' OR updated_at<clock_timestamp()-interval '60 seconds') ORDER BY updated_at LIMIT 1 FOR UPDATE",[brand??null])).rows[0];if(!row)return null;

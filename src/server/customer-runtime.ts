@@ -221,7 +221,7 @@ export class CustomerWorkflows {
         requireCondition(stored.rows.length<=100,503,'sender_route_capacity','Sender route history needs operator review.');
         const routes=stored.rows.map(row=>storedResendRoute(row.route));
         for(const route of routes)resend.register(route,false);
-        const brands=await sql.query<{id:string}>('SELECT id FROM brands ORDER BY id LIMIT 5');
+        const brands=await sql.query<{id:string}>('SELECT id FROM brands ORDER BY id');
         for(const brand of brands.rows) {
           await sql.query("SELECT set_config('app.intake_brand_id',$1,true)",[brand.id]);
           const current=(await sql.query<{from_email:string;domain_id:string}>(`SELECT s.from_email,s.domain_id
@@ -376,7 +376,7 @@ export class CustomerWorkflows {
         await run(()=>this.gifts!.tick(workspace));
         await run(()=>this.billing.recoverGiftEligibility(workspace,this.gifts!.opts.live));
       }
-      const brands=await this.db.tenant(workspace,async sql=>(await sql.query<{id:string}>('SELECT id FROM brands ORDER BY id LIMIT 5')).rows);
+      const brands=await this.db.tenant(workspace,async sql=>(await sql.query<{id:string}>('SELECT id FROM brands ORDER BY id')).rows);
       for(const brand of brands)if(this.settings.infrastructure==='aws'||externalDelivery(this.settings.delivery))
         await run(()=>refreshCustomerSender(this.db,workspace,brand.id));
       await run(()=>this.senderSetup.tick(workspace));

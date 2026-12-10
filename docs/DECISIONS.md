@@ -234,6 +234,9 @@ The owner asked for a thank-you email, sent after a new Frosty Flamingo Keystone
 
 The owner requested contact editing and permanent directory removal, with cleanup of hard bounces and unwanted mail from campaign results. FL-AUD-021 and FL-CAM-011 use retained brand-specific suppression records to prevent accidental re-enrollment and keep historical reports accurate. Separate SMS consent continues to follow the company and phone. Capture tests use disposable recipients.
 
-## D-071 · Production gifting activation and the live $5 exercise (December 7, 2026)
+## D-071 · Personal access (December 10, 2026)
+
+The owner requested subscription-free access for three personal accounts. FL-BIL-009 applies only on Flockletter’s hosted deployments. Existing billing agreements and the operator grant ledger stay authoritative.
+## D-072 · Production gifting activation and the live $5 exercise (December 7, 2026)
 
 The owner decided to run gifting in production, starting with the separately gated live $5 exercise (WA-09-AT05), so the owner's own workspace can send staff Christmas gift cards. This authorizes setting the production gifting configuration for the owner's workspace only and one live $5 purchase and claim to the owner as recipient. The owner supplies the Tremendous production account, its approved `PROD_` key and webhook signing key, the restricted live Stripe gifting key, account and webhook secret, and funds the Tremendous balance. Keep `FLOCKLETTER_GIFT_FUNDING_MODE=live_readonly`; automatic top-ups stay off. Outside customers, self-serve gifting for other workspaces and the prepaid-credit terms for customers remain unauthorized. Staff gifts follow the office roster path in [the office Christmas gifting PRD](supplemental-requirements/specs/09a-office-christmas-gifting.md), which leaves subscriber consent unchanged; its own pre-delivery decisions and team-batch release still apply after this exercise. D-046's USD 25 approval threshold applies to each later staff gift campaign. [Live exercise checklist](implementation/WORKSPACE_GIFTING.md#live-5-exercise)

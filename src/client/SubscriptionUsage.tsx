@@ -7,6 +7,14 @@ export function SubscriptionUsage({ status }: { status: CustomerBillingStatus })
   const usage = status.usage;
   const limits = status.limits;
 
+  if (limits.campaigns === null) return (
+    <div>
+      <p>Personal access has no subscription quotas. Each campaign can include up to {fmt(limits.recipients)} recipients.</p>
+      <p>Campaigns: {fmt(usage.campaigns)} used, {fmt(usage.reservedCampaigns)} reserved</p>
+      <p>Recipient emails: {fmt(usage.emails)} used, {fmt(usage.reservedEmails)} reserved</p>
+    </div>
+  );
+
   const campaignsRemaining = Math.max(0, limits.campaigns - usage.campaigns - usage.reservedCampaigns);
   const emailsRemaining = Math.max(0, limits.emails - usage.emails - usage.reservedEmails);
 

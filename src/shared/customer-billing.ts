@@ -123,7 +123,7 @@ export const customerBillingCommands = {
 } as const;
 export type CustomerBillingCommandName = keyof typeof customerBillingCommands;
 
-export type CustomerAllowance = {
+type PlanAllowance = {
   contacts: number;
   recipients: number;
   campaigns: number;
@@ -131,6 +131,11 @@ export type CustomerAllowance = {
   companies: number;
   brands: number;
   users: number | null;
+};
+// Personal access has no plan quotas. The delivery batch size still applies.
+export type CustomerAllowance = PlanAllowance | {
+  contacts: null; campaigns: null; emails: null; companies: null; brands: null; users: null;
+  recipients: number;
 };
 export type CustomerBillingStatus = {
   taxMode?: import('./billing-tax.js').BillingTaxMode;
@@ -172,7 +177,7 @@ export type CustomerBillingStatus = {
 };
 export type TrialReview = {
   taxMode?: import('./billing-tax.js').BillingTaxMode;
-  limits?: CustomerAllowance;
+  limits?: PlanAllowance;
   policyVersion?:string;
   locationDigest?:string;
   tax?:'exclusive';

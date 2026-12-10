@@ -3,7 +3,10 @@ import { digest } from '../src/server/content.js';
 import type { CustomerPlan } from '../src/shared/customer-billing.js';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
-import { beforeAll, afterAll, expect, it } from 'vitest';
+import { beforeAll, afterAll, expect, it, vi } from 'vitest';
+import { personalWorkspace } from '../src/server/personal-access.js';
+import { TrialRegistry } from '../src/server/customer-abuse/registry.js';
+import { simulatedTrialProvider } from './helpers/trial-provider.js';
 import { startDatabase } from '../scripts/database-fixture.js';
 import { Database } from '../src/server/db.js';
 import { CommandService, type Actor } from '../src/server/service.js';
@@ -107,6 +110,99 @@ async function shop() {
     ) as Promise<CustomerBillingStatus>;
   return { workspaceId, brandId, actor, campaign, call };
 }
+it('requires a complete Clerk directory with only verified personal primary addresses', async () => {
+  const config = { environment: 'production' as const, origin: 'https://flockletter.frostyflamingosoftware.com' };
+  const member = { role: 'org:admin', organization: { id: 'org_sample' }, publicUserData: { userId: 'owner' } };
+  const primary = { emailAddress: 'Owner@example.test', verification: { status: 'verified' } };
+  const getUser = vi.fn().mockResolvedValue({ id: 'owner', primaryEmailAddress: primary });
+  const list = vi.fn().mockResolvedValue({ data: [member], totalCount: 1 });
+  const clerk = { organizations: { getOrganizationMembershipList: list }, users: { getUser } };
+  const allowed = new Set(['owner','second'].map(name => digest('flockletter:personal:' + name + '@example.test')));
+  const verify = personalWorkspace(config, clerk, allowed)!;
+  expect(personalWorkspace({ ...config, origin: 'https://selfhost.example.test' }, clerk, allowed)).toBeUndefined();
+  expect(await personalWorkspace(config, clerk)!('org_sample')).toBe(false);
+  expect(await verify('org_sample')).toBe(true);
+  expect(await verify('org_other')).toBe(false);
+  for (const changes of [
+    { locked: true }, { id: 'other' }, { primaryEmailAddress: null, emailAddresses: [primary] },
+    { primaryEmailAddress: { ...primary, verification: { status: 'unverified' } } },
+    { primaryEmailAddress: { ...primary, emailAddress: 'owner+alias@example.test' } },
+  ]) {
+    getUser.mockResolvedValueOnce({ id: 'owner', primaryEmailAddress: primary, ...changes });
+    expect(await verify('org_sample')).toBe(false);
+  }
+  list.mockResolvedValueOnce({ data: [{ ...member, role: 'org:member' }], totalCount: 1 });
+  expect(await verify('org_sample')).toBe(false);
+  list.mockResolvedValueOnce({ data: [member], totalCount: 2 });
+  expect(await verify('org_sample')).toBe(false);
+  list.mockResolvedValueOnce({ data: [member, { ...member, publicUserData: { userId: 'guest' } }], totalCount: 2 });
+  getUser.mockResolvedValueOnce({ id: 'owner', primaryEmailAddress: primary })
+    .mockResolvedValueOnce({ id: 'guest', primaryEmailAddress: { ...primary, emailAddress: 'guest@example.test' } });
+  expect(await verify('org_sample')).toBe(false);
+  list.mockRejectedValueOnce(Error('offline'));
+  await expect(verify('org_sample')).rejects.toMatchObject({ code: 'membership_unavailable' });
+});
+
+it('skips Stripe and plan quotas only for a currently personal, unbilled workspace', async () => {
+  const { workspaceId, actor, campaign, brandId } = await shop(), other = await shop();
+  let personal = true;
+  const scoped = new Database(fixture.url, 1, async w => personal && w === workspaceId);
+  const provider = simulatedTrialProvider();
+  const trialRegistry = new TrialRegistry({
+    key: randomUUID(), account: provider.g.account, source: 'stripe_test', historyBaseline: 'verified-empty',
+    policy: { id: 'synthetic', version: 1, mode: 'lifetime', retentionDays: null, approved: true },
+  });
+  const service = new CustomerBilling(scoped, { ...options, exerciseEnabled: false, gateway: provider.g, trialRegistry });
+  try {
+    expect(await service.status(workspaceId)).toMatchObject({
+      source: 'complimentary', state: 'active', plan: 'pro', eligible: true, trialEnd: null,
+      limits: { contacts: null, campaigns: null, emails: null, companies: null, brands: null },
+    });
+    expect(await service.status(other.workspaceId)).toMatchObject({ source: 'preparation', eligible: false });
+    const core = new CommandService(scoped);
+    expect(await core.execute('workspace.access', {}, actor)).toMatchObject({ access: { personal: true } });
+    expect(await core.execute('billing.status', {}, actor)).toMatchObject({ complimentary: true });
+    for (const command of ['customerBilling.checkout', 'customerBilling.paidCheckout']) {
+      await expect(service.execute(command, { operationKey: randomUUID(), plan: 'starter',
+        ...(command.endsWith('paidCheckout') ? { accepted: true, priceMinor: 1500 } : {}) }, actor))
+        .rejects.toMatchObject({ code: 'complimentary_account' });
+    }
+    expect(provider.posts()).toBe(0);
+    await scoped.tenant(workspaceId, async sql => {
+      for (let i = 0; i < 5; i++) {
+        const company = await createCompany(sql, workspaceId, 'Company ' + i, options);
+        await createBrand(sql, workspaceId, company.id, 'Brand ' + i, options);
+      }
+      for (let i = 0; i < 21; i++) await service.reserve(sql, workspaceId, {
+        operationKey: randomUUID(), campaignId: campaign.id, brandId, recipients: 10000,
+      });
+      for (const table of ['customer_trial_setups', 'customer_billing_intents', 'customer_subscriptions', 'workspace_access_events'])
+        expect((await sql.query('SELECT FROM ' + table)).rowCount).toBe(0);
+    });
+    expect((await service.eligibility(workspaceId)).usage).toMatchObject({ reservedCampaigns: 21, reservedEmails: 210000 });
+    personal = false;
+    expect(await service.eligibility(workspaceId)).toMatchObject({ eligible: false, source: 'preparation' });
+    personal = true;
+    await admin.pool.query(`INSERT INTO platform_exercise_records(workspace_id,kind,id,body) VALUES($1,'hold','current','{"held":true}')`, [workspaceId]);
+    expect(await service.status(workspaceId)).toMatchObject({ eligible: false, reasons: ['This workspace requires a platform review.'] });
+  } finally { await scoped.close(); }
+});
+
+it('preserves existing subscriptions, operator grants and revocations ahead of personal access', async () => {
+  const subscribed = await shop(), granted = await shop();
+  await start(subscribed);
+  const scoped = new Database(fixture.url, 1, async () => true);
+  const service = new CustomerBilling(scoped, options);
+  try {
+    expect(await service.status(subscribed.workspaceId)).toMatchObject({ source: 'exercise', state: 'trialing' });
+    const target = { workspaceId: granted.workspaceId, operator: 'Test', reason: 'Existing grant' };
+    await recordAccess(admin, target.workspaceId, { ...target, plan: 'growth', operationKey: randomUUID() });
+    expect(await service.status(target.workspaceId)).toMatchObject({ plan: 'growth', limits: { campaigns: 5 } });
+    await recordAccess(admin, target.workspaceId, { ...target, plan: null, operationKey: randomUUID() });
+    expect(await service.status(target.workspaceId)).toMatchObject({ eligible: false, source: 'preparation' });
+  } finally { await scoped.close(); }
+});
+
 it('counts only distinct confirmed contacts and restores the caller’s brand scope', async () => {
   const {workspaceId,brandId}=await shop();
   const second=randomUUID();

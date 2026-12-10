@@ -3,12 +3,27 @@ import type { WorkspaceAccess, Usage, PlanId } from '../../shared/rehearsal.js';
 import { plans } from '../../shared/contracts.js';
 import { requireCondition } from '../errors.js';
 
+// Read-only fallback. An operator decision (including revocation) or an existing
+// billing agreement takes precedence. Unfinished card setup is not an agreement.
+export async function hasPersonalAccess(sql: Sql) {
+  if (!sql.isPersonalWorkspace) return false;
+  const candidate = await sql.query(`SELECT FROM workspaces
+    WHERE NOT EXISTS (SELECT FROM workspace_access_events)
+      AND NOT EXISTS (SELECT FROM customer_subscriptions)
+      AND NOT EXISTS (SELECT FROM customer_trial_setups WHERE approved_at IS NOT NULL)
+      AND NOT EXISTS (SELECT FROM customer_billing_intents WHERE result->>'checkoutExpired' IS DISTINCT FROM 'true')
+      AND NOT EXISTS (SELECT FROM sandbox_checkouts)`);
+  return candidate.rowCount === 1 && sql.isPersonalWorkspace();
+}
+
 export async function workspaceAccess(sql: Sql): Promise<WorkspaceAccess> {
   const row = (
     await sql.query<{ plan: PlanId | null; revision: number; recorded_at: Date }>(
       'SELECT plan,revision,recorded_at FROM workspace_access_events ORDER BY revision DESC LIMIT 1',
     )
   ).rows[0];
+  if (!row && await hasPersonalAccess(sql))
+    return { status: 'complimentary', plan: 'pro', revision: -1, effectiveAt: null, personal: true };
   return {
     status: row?.plan ? 'complimentary' : 'preparation',
     plan: row?.plan ?? null,
@@ -66,11 +81,11 @@ export async function reservePractice(
   const used = await practiceUsage(sql, period);
   const slots = audience === 'confirmed' ? 1 : 0;
   requireCondition(
-    used.messages + used.reservedMessages + messages <= (plan?.emails ?? 25) &&
+    access.personal || (used.messages + used.reservedMessages + messages <= (plan?.emails ?? 25) &&
       (!slots ||
         (plan &&
           used.campaigns + used.reservedCampaigns + slots <= plan.campaigns &&
-          messages <= plan.recipients)),
+          messages <= plan.recipients))),
     422,
     'practice_limit',
     'This rehearsal exceeds the available practice allowance for its scheduled month.',

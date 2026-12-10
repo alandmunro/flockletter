@@ -17,5 +17,5 @@ export type CustomerCampaignPreflight={
  campaignId:string;version:number;brandId:string;segmentId:string|null;senderRevision:number|null;observedAt:string;
  mode:DeliveryMode;deliveryScope?:DeliveryScope;canSend:false;reviewRequired:true;contentReady:boolean;gaps:Gap[];
  audience:{visibility:'restricted'}|{visibility:'over_limit';confirmed:number}|{visibility:'available';confirmed:number;selected:number;excluded:number};
- allowance?:{period:string;remainingEmails:number;remainingCampaigns:number;recipientLimit:number};
+ allowance?:{period:string;remainingEmails:number|null;remainingCampaigns:number|null;recipientLimit:number};
 };

@@ -85,7 +85,7 @@ Print inserts open in a private owner tab. Fold or seal each addressed insert be
 
 ## Live $5 exercise
 
-D-071 authorizes one live $5 purchase and claim in the owner's workspace. Record each step's UTC time, serving SHA and private evidence reference in the WA-09-AT05 row above.
+D-072 authorizes one live $5 purchase and claim in the owner's workspace. Record each step's UTC time, serving SHA and private evidence reference in the WA-09-AT05 row above.
 
 **Owner provides (private, in Bitwarden SM and Render production env, never in this repository):**
 
