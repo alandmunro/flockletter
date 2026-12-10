@@ -233,3 +233,7 @@ The owner asked for a thank-you email, sent after a new Frosty Flamingo Keystone
 ## D-070 · Contact editing, permanent list removal and campaign results (November 29, 2026)
 
 The owner requested contact editing and permanent directory removal, with cleanup of hard bounces and unwanted mail from campaign results. FL-AUD-021 and FL-CAM-011 use retained brand-specific suppression records to prevent accidental re-enrollment and keep historical reports accurate. Separate SMS consent continues to follow the company and phone. Capture tests use disposable recipients.
+
+## D-071 · Personal access (December 10, 2026)
+
+The owner requested subscription-free access for three personal accounts. FL-BIL-009 applies only on Flockletter’s hosted deployments. Existing billing agreements and the operator grant ledger stay authoritative.

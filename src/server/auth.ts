@@ -9,6 +9,7 @@ import type { Actor } from './service.js';
 import {memberPermissions,type ClerkTeam} from './team.js';
 import type { PendingInvitation } from '../shared/team.js';
 import {clerkInvitationPilot} from './team-invitation-provider.js';
+import { personalWorkspace } from './personal-access.js';
 
 type ClerkOrganizations = ReturnType<typeof createClerkClient>['organizations'];
 export async function pendingClerkInvitations(directory: Pick<ClerkOrganizations,'getOrganizationInvitationList'>, workspace: string, offset: number, limit: number) {
@@ -24,6 +25,7 @@ export async function pendingClerkInvitations(directory: Pick<ClerkOrganizations
 }
 
 export type IdentityProvider = {
+  isPersonalWorkspace?: (workspace: string) => Promise<boolean>;
   session(request: ExpressRequest): Promise<{ userId: string; workspaceId: string; mfaAt?: string }>;
   isOwner(userId: string, workspaceId: string): Promise<boolean>;
   team?:ClerkTeam;
@@ -50,6 +52,7 @@ export function clerkIdentity(config: Config): IdentityProvider {
   };
   return {
     team,
+    isPersonalWorkspace: personalWorkspace(config, clerk),
     async session(request) {
       const headers = new Headers();
       // The browser supplies an explicit Clerk bearer token. Never accept ambient cookies as API authority.

@@ -84,9 +84,10 @@ export async function customerCampaignPreflight(sql:Sql,actor:Actor,campaign:Cam
  let allowance:CustomerCampaignPreflight['allowance'];
  if(limits) {
   const used=period===status.usage.period?status.usage:await customerUsage(sql,period);
-  const remainingEmails=Math.max(0,limits.emails-used.emails-used.reservedEmails),remainingCampaigns=Math.max(0,limits.campaigns-used.campaigns-used.reservedCampaigns);
+  const remainingEmails=limits.emails===null?null:Math.max(0,limits.emails-used.emails-used.reservedEmails);
+  const remainingCampaigns=limits.campaigns===null?null:Math.max(0,limits.campaigns-used.campaigns-used.reservedCampaigns);
   if(owner)allowance={period,remainingEmails,remainingCampaigns,recipientLimit:limits.recipients};
-  if(purpose==='broadcast'&&remainingCampaigns<1||(purpose==='test'?1:audience.visibility==='available'?audience.selected:0)>Math.min(limits.recipients,remainingEmails))
+  if(purpose==='broadcast'&&remainingCampaigns===0||(purpose==='test'?1:audience.visibility==='available'?audience.selected:0)>Math.min(limits.recipients,remainingEmails??Infinity))
     add('allowance_exceeded','Review remaining allowance','This review cannot fit the shared remaining campaign or recipient allowance.','billing');
  }
  return {purpose,...(budget?{testBudget:budget}:{}),campaignId:campaign.id,version:campaign.version,brandId:campaign.brandId,segmentId:input.segmentId??null,senderRevision:profile?.revision??null,

@@ -1,3 +1,5 @@
+import type { CompanyLimits } from '../shared/companies.js';
+
 export function CompanyUsage({
   companies,
   brands,
@@ -5,21 +7,21 @@ export function CompanyUsage({
 }: {
   companies: number;
   brands: number;
-  limits: { companies: number; brands: number };
+  limits: CompanyLimits;
 }) {
-  const exceeded = companies > limits.companies || brands > limits.brands;
+  const exceeded = companies > (limits.companies ?? Infinity) || brands > (limits.brands ?? Infinity);
 
   return (
     <>
       <dl className="intake-metrics" aria-label="Company and brand usage">
         <dt>Companies</dt>
         <dd>
-          {companies} of {limits.companies}
+          {companies}{limits.companies !== null && ' of ' + limits.companies}
         </dd>
 
         <dt>Brands</dt>
         <dd>
-          {brands} of {limits.brands}
+          {brands}{limits.brands !== null && ' of ' + limits.brands}
         </dd>
       </dl>
 

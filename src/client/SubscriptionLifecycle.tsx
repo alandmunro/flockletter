@@ -150,7 +150,7 @@ export function SubscriptionLifecycle({ api, initialPlan, returnedFromStripe=fal
   }
   const exercise = status?.mode === 'exercise' && status.source !== 'complimentary';
   return (
-    <section className="card" aria-labelledby="subscription-heading" aria-busy={busy}><PolicyLinks/>{status?.newSubscriptions?.[plan]===false&&<p role="status" className="notice">{proEnrollmentNotice}</p>}
+    <section className="card" aria-labelledby="subscription-heading" aria-busy={busy}><PolicyLinks/>{status?.source!=='complimentary'&&status?.newSubscriptions?.[plan]===false&&<p role="status" className="notice">{proEnrollmentNotice}</p>}
       <div className="actions">
         <h2 id="subscription-heading">Subscription and usage</h2>
         <button
@@ -166,10 +166,10 @@ export function SubscriptionLifecycle({ api, initialPlan, returnedFromStripe=fal
           Refresh
         </button>
       </div>
-      <p>
+      {status?.limits?.campaigns !== null && <p>
         Your companies and brands share one subscription allowance. Accepted messages count once,
         including messages that later bounce. Pending delivery outcomes remain reserved.
-      </p>
+      </p>}
       {error && (
         <p className="notice error" role="alert">
           {error}
@@ -186,7 +186,7 @@ export function SubscriptionLifecycle({ api, initialPlan, returnedFromStripe=fal
         <>
           {status.source === 'complimentary' ? (
             <p className="notice">
-              Complimentary service is assigned by the operator. No card or Stripe payment is required.
+              {status.limits?.campaigns === null ? 'Complimentary personal access.' : 'Complimentary service is assigned by the operator.'} No card or Stripe payment is required.
             </p>
           ) : exercise ? (
             <p className="notice">

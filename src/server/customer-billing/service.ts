@@ -3,6 +3,7 @@ import {preparationContactLimit} from '../../shared/trial.js';
 import {hostedPolicies} from '../../shared/hosted-policies.js';
 import {publicSubscriptionOffers,proEnrollmentNotice} from '../../shared/subscription-offers.js';
 import { lockWorkspace } from '../workspace-lock.js';
+import { hasPersonalAccess } from '../campaign/access.js';
 import { randomUUID } from 'node:crypto';
 import type { Database, Sql } from '../db.js';
 import { digest } from '../content.js';
@@ -189,10 +190,11 @@ export async function customerEligibility(
       ? new Date(at.getTime() + stored.clock_offset_days * millisecondsPerDay)
       : at;
   const s = stored && effective(stored, now);
-  const complimentary = !!facts.granted_plan;
+  const personal = !facts.grant_revision && !stored && await hasPersonalAccess(sql);
+  const complimentary = personal || !!facts.granted_plan;
   const source = complimentary ? 'complimentary' : (s?.source ?? 'preparation');
   const state: CustomerBillingState = complimentary ? 'active' : (s?.state ?? 'preparation');
-  const plan = complimentary ? facts.granted_plan : (s?.plan ?? null);
+  const plan = personal ? 'pro' : facts.granted_plan ?? s?.plan ?? null;
   const trial = state === 'trialing';
   const period = trial && s ? 'trial:' + s.id : utcMonth(now);
   const reasons: string[] = [];
@@ -219,8 +221,10 @@ export async function customerEligibility(
     reasons.push('This workspace requires a platform review.');
   if (!complimentary && trial && !(await trialEligibility(sql, workspace, options?.trialRegistry)))
     reasons.push('The trial’s protected eligibility requires review.');
-  const limits = plan ? (trial ? trialAllowance : planAllowance(plan)) : null;
-  if (limits) {
+  const limits = personal
+    ? { contacts: null, recipients: 10000, campaigns: null, emails: null, companies: null, brands: null, users: null }
+    : plan ? (trial ? trialAllowance : planAllowance(plan)) : null;
+  if (limits && limits.contacts !== null) {
     const capacity = await customerCapacity(sql);
     if (capacity.companies > limits.companies)
       reasons.push('This workspace exceeds the plan’s company allowance.');
@@ -236,7 +240,7 @@ export async function customerEligibility(
     state,
     plan,
     pendingPlan: complimentary ? null : (s?.pending_plan ?? null),
-    revision: complimentary ? facts.grant_revision! : (s?.revision ?? 0),
+    revision: personal ? -1 : complimentary ? facts.grant_revision! : (s?.revision ?? 0),
     eligible: reasons.length === 0,
     reasons,
     now: now.toISOString(),
@@ -248,7 +252,7 @@ export async function customerEligibility(
     limits,
     usage: await usage(sql, period),
     exerciseEnabled,
-    trialSetup: await trialSetupStatus(sql),
+    trialSetup: personal ? undefined : await trialSetupStatus(sql),
     trialProtectionReady: !!options?.trialRegistry,
     legacyCheckout: facts.legacy_checkout,
   };
@@ -296,7 +300,7 @@ export async function customerContactLimit(
   options?: Partial<BillingOptions>,
 ) {
   const status = await customerEligibility(sql, workspace, options);
-  return status.eligible ? status.limits!.contacts : preparationContactLimit;
+  return status.eligible ? status.limits!.contacts ?? Infinity : preparationContactLimit;
 }
 export async function customerSeatLimit(sql: Sql, workspace: string, options?: Partial<BillingOptions>) {
   const status = await customerEligibility(sql, workspace, options);
@@ -392,7 +396,10 @@ export class CustomerBilling {
       'owner_required',
       'Use a current workspace owner session.',
     );
-    if (sql) await requireNotErased(sql);
+    if (sql) {
+      await requireNotErased(sql);
+      requireCondition(!await hasPersonalAccess(sql), 409, 'complimentary_account', 'Personal access bypasses card billing.');
+    }
     else await this.db.tenant(actor.workspaceId, requireNotErased);
   }
   private async locked<T>(workspace: string, run: (sql: Sql) => Promise<T>) {
@@ -1677,9 +1684,9 @@ export class CustomerBilling {
       'This campaign is unavailable in the selected brand.',
     );
     requireCondition(
-      input.recipients <= limits.recipients &&
-        used.emails + used.reservedEmails + input.recipients <= limits.emails &&
-        used.campaigns + used.reservedCampaigns + slots <= limits.campaigns,
+      input.recipients <= limits.recipients && (limits.campaigns === null ||
+        (used.emails + used.reservedEmails + input.recipients <= limits.emails &&
+        used.campaigns + used.reservedCampaigns + slots <= limits.campaigns)),
       422,
       'allowance_exceeded',
       'This campaign exceeds the shared remaining allowance.',

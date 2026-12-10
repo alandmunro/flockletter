@@ -68,6 +68,7 @@ async function ageSyntheticAdmission(f:Fixture,row:TestReview){
 it('admits exactly five concurrent requests across brands and session/MCP transports without consuming campaign slots',async()=>{
  const f=await createTestSendFixture(db),other=await extraBrand(f);
  const capacity=(await f.billing.status(f.workspaceId)).limits!;
+ if(capacity.campaigns===null)throw Error('This exercise requires a metered plan.');
  await db.brand(f.workspaceId,f.brandId,async sql=>{
   for(let index=0;index<capacity.campaigns;index++)await f.billing.reserve(sql,f.workspaceId,{operationKey:'broadcast-reservation-'+randomUUID(),campaignId:f.campaign.id,brandId:f.brandId,recipients:1});
  });
@@ -292,6 +293,7 @@ it('freezes the selected address and excludes later consent/email changes before
 
 it('does not admit a test when the shared email allowance is exhausted',async()=>{
  const f=await createTestSendFixture(db),row=await review(f),status=await f.billing.status(f.workspaceId),limits=status.limits!;
+ if(limits.emails===null)throw Error('This exercise requires a metered plan.');
  await db.brand(f.workspaceId,f.brandId,async sql=>{
   for(let remaining=limits.emails;remaining>0;remaining-=limits.recipients){const count=Math.min(remaining,limits.recipients),key='prior-accepted-'+randomUUID();
    await f.billing.reserve(sql,f.workspaceId,{operationKey:key,campaignId:f.campaign.id,brandId:f.brandId,recipients:count,campaignSlot:false});await f.billing.settle(sql,f.workspaceId,key,{accepted:count,excluded:0});

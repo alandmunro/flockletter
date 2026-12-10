@@ -93,6 +93,7 @@ async function availableName(sql: Sql, table: Table, name: string, exceptId: str
 // All command mutations and complimentary plan changes hold the same workspace advisory lock.
 async function requireCapacity(sql: Sql, table: Table, options?: Partial<BillingOptions>) {
   const plan = await companyPlan(sql, options);
+  if (plan[table] === null) return;
   const { rows } = await sql.query<{ total: number }>('SELECT count(*)::int AS total FROM ' + table);
   requireCondition(
     rows[0]!.total < plan[table],

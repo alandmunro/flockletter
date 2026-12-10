@@ -16,6 +16,7 @@ export type RecipientOutcome = {
 };
 export type PlanId = 'starter' | 'growth' | 'pro';
 export type WorkspaceAccess = {
+  personal?: true;
   status: 'preparation' | 'complimentary';
   plan: PlanId | null;
   revision: number;

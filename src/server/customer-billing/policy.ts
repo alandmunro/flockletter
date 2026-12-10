@@ -2,7 +2,7 @@ import type { CustomerAllowance, CustomerBillingState, CustomerPlan } from '../.
 import { hostedTrial } from '../../shared/trial.js';
 import { plans } from '../../shared/contracts.js';
 
-export const trialAllowance: CustomerAllowance = {
+export const trialAllowance = {
   contacts: hostedTrial.activeContacts,
   recipients: hostedTrial.activeContacts,
   campaigns: 2,
@@ -10,7 +10,7 @@ export const trialAllowance: CustomerAllowance = {
   companies: 1,
   brands: 1,
   users: 1,
-};
+} satisfies CustomerAllowance;
 export const millisecondsPerDay = 86400000;
 export function planAllowance(plan: CustomerPlan): CustomerAllowance {
   const p = plans.find((p) => p.id === plan)!;

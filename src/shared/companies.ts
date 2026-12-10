@@ -15,7 +15,7 @@ export const companyOrBrandName = z
   );
 export type CompanyBrand = { id: string; name: string };
 export type Company = { id: string; name: string; isDefault: boolean; brands: CompanyBrand[] };
-export type CompanyLimits = { companies: number; brands: number };
+export type CompanyLimits = { companies: number | null; brands: number | null };
 export type CompanyDirectory = {
   companies: Company[];
   brandCount: number;
