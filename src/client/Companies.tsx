@@ -127,11 +127,11 @@ export function Companies({ api, onChanged }: { api: Api; onChanged: () => Promi
       {data && (
         <>
           <p>
-            {data.planName} limits apply across this workspace. Each sending brand keeps its own contacts and
+            {data.limits.companies === null ? 'Personal access has no company or brand quota.' : data.planName + ' limits apply across this workspace.'} Each sending brand keeps its own contacts and
             sender settings.
           </p>
           <CompanyUsage companies={data.companies.length} brands={data.brandCount} limits={data.limits} />
-          {data.companies.length < data.limits.companies && (
+          {(data.limits.companies === null || data.companies.length < data.limits.companies) && (
             <details>
               <summary>Add company</summary>
               <CompanyNameForm
@@ -192,7 +192,7 @@ export function Companies({ api, onChanged }: { api: Api; onChanged: () => Promi
               ) : (
                 <p>This company has no brands yet.</p>
               )}
-              {data.brandCount < data.limits.brands && (
+              {(data.limits.brands === null || data.brandCount < data.limits.brands) && (
                 <details>
                   <summary>Add a brand to {company.name}</summary>
                   <CompanyNameForm
