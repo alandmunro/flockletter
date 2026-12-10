@@ -4,6 +4,8 @@ import type { PlatformAlert } from "../../shared/platform.js";
 import type { OperatorSession } from "../platform/auth.js";
 import type { PlatformService } from "../platform/service.js";
 import type { PlatformStore } from "../platform/store.js";
+import type { Sql } from "../db.js";
+import type { GiftGateway } from "./provider.js";
 import { AppError, requireCondition } from "../errors.js";
 
 const eventScope = "system:workspace-gifts:provider-events";
@@ -50,6 +52,32 @@ const bankSource = z.object({
     .array(z.string())
     .refine((values) => values.includes("balance_funding")),
 });
+
+// Capture mode has no operator pool. Keep the exact inventory behind a
+// fixed, staging-only predicate, and cover its full upper bound plus buffer.
+export function stagingOfficeCoverage(gateway: GiftGateway, env: NodeJS.ProcessEnv) {
+  if (env.APP_ENV !== "staging" || env.FLOCKLETTER_PLATFORM_MODE !== "capture" ||
+      gateway.live !== false || !gateway.officeBalance) return;
+  const id = providerId.safeParse(env.FLOCKLETTER_GIFT_FUNDING_BALANCE_ID);
+  const raw = env.FLOCKLETTER_GIFT_FUNDING_BUFFER_CENTS ?? "";
+  const buffer = Number(raw);
+  const ceiling = 10_000; // cents, paired with migration 057
+  if (!id.success || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(ceiling + buffer)) return;
+  const balance = gateway.officeBalance.bind(gateway);
+  return async (additional: number, sql: Sql) => {
+    if (!Number.isSafeInteger(additional) || additional < 0 || additional > 500) return false;
+    // Read inventory first, under the same reservation lock as launch and delivery.
+    const result = await sql.query(
+      "SELECT public.flockletter_staging_office_capacity($1::boolean) AS covered",
+      [additional > 0],
+    );
+    if (result.rows[0]?.covered !== true) return false;
+    const source = z.object({ funding_source: balanceSource }).safeParse(await balance());
+    if (!source.success) return false;
+    const account = source.data.funding_source;
+    return account.id === id.data && account.meta.available_cents >= ceiling + buffer;
+  };
+}
 type Records = Parameters<Parameters<PlatformStore["transaction"]>[1]>[0];
 type Platform = Pick<
   PlatformService,

@@ -18,6 +18,7 @@ const MIGRATIONS = [
   '045_date_sources.sql', '046_date_automations.sql', '047_date_dispatch.sql', '048_annual_greeting_recovery.sql',
   '049_gift_accounting_retention.sql', '050_gift_funding_inventory.sql', '051_gift_accounting_adjustments.sql',
   '052_hot_path_indexes.sql', '053_audience_welcome.sql', '054_contact_removal.sql', '055_office_gift_drafts.sql', '056_office_gift_handoff.sql',
+  '057_staging_office_capacity.sql',
 ];
 
 export async function applyMigrations(client, role) {

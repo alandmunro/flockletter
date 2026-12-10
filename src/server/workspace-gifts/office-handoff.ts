@@ -61,7 +61,7 @@ type Ports = {
   origin: string;
   now: () => Date;
   mail?: OfficeMail;
-  coverage?: (extra: number) => Promise<boolean>;
+  coverage?: (extra: number, sql: Sql) => Promise<boolean>;
   eligibility: (
     sql: Sql,
     lots: Lot[],
@@ -136,7 +136,7 @@ export async function executeOfficeHandoff(
       'Review workspace eligibility and broker confirmation before handoff.',
     );
     await lockSandboxReservations(sql);
-    const covered = await ports.coverage?.(extra).catch(() => false);
+    const covered = await ports.coverage?.(extra, sql).catch(() => false);
     requireCondition(
       covered,
       409,

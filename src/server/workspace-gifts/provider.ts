@@ -13,6 +13,7 @@ export class TerminalGiftOrder extends Error {
 }
 export interface GiftGateway {
   account: string;
+  readonly live?: boolean;
   officeBalance?():Promise<unknown>;
   checkout(w: string, lot: Lot): Promise<{ id: string; url: string | null; expired: boolean }>;
   payment(w: string, lot: Lot): Promise<{ payment: string; charge: string; paidAt: string } | null>;
