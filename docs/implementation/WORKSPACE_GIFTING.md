@@ -84,3 +84,24 @@ Migration 057 installs a boolean check only on the dedicated staging database. T
 For the two inbox checks, configure a staging Resend sending credential in `FLOCKLETTER_OFFICE_GIFT_EMAIL_KEY`, its verified sender address in `FLOCKLETTER_OFFICE_GIFT_EMAIL_FROM`, and the two controlled addresses in `FLOCKLETTER_OFFICE_GIFT_TEST_INBOXES` (comma-separated). A submitted email has one recipient. An uncertain result preserves the original offer, destination and provider idempotency key. After the retry window, reconcile the original submission with the provider. The owner can correct a suppressed or definitively failed delivery in the draft.
 
 Print inserts open in a private owner tab. Fold or seal each addressed insert before handoff. “Prepared” records creation of the insert. “Accepted” records submission to the email provider. The campaign CSV includes claim time and deadline in UTC, fee-inclusive cost per claim and each person's spent, reserved and returned credit. Keep printouts and recipient links out of release evidence.
+
+## Live $5 exercise
+
+D-072 authorizes one live $5 purchase and claim in the owner's workspace. Record each step's UTC time, serving SHA and private evidence reference in the WA-09-AT05 row above.
+
+**Owner provides (private, in Bitwarden SM and Render production env, never in this repository):**
+
+| Setting | Source |
+| --- | --- |
+| `FLOCKLETTER_GIFT_TREMENDOUS_KEY` | Tremendous production key (`PROD_…`), after **Team settings → Developers** production access is approved |
+| `FLOCKLETTER_GIFT_TREMENDOUS_WEBHOOK_SECRET` | Signing key of the production webhook pointed at `/api/v1/workspace-gifts/tremendous-events` |
+| `FLOCKLETTER_GIFT_STRIPE_KEY`, `FLOCKLETTER_GIFT_STRIPE_ACCOUNT` | Restricted live key (`rk_live_…`) with account read, Checkout Sessions write, PaymentIntents, charges and refunds; and its `acct_…` |
+| `FLOCKLETTER_GIFT_STRIPE_WEBHOOK_SECRET` | Live endpoint for the gifting destination (checkout, refund, charge.refunded and dispute events) |
+| `FLOCKLETTER_GIFT_VERIFIED_BRANDS` | The owner's brand ID (operator verification) |
+| `FLOCKLETTER_GIFT_WAIT_DAYS`, `FLOCKLETTER_GIFT_PROBATION_CENTS` | Cleared-payment wait and monthly probation cap for the owner's brand; the cap must cover the planned staff campaign |
+| `FLOCKLETTER_GIFT_FUNDING_TREMENDOUS_KEY`, `FLOCKLETTER_GIFT_FUNDING_BALANCE_ID`, `FLOCKLETTER_GIFT_FUNDING_MODE=live_readonly` | Balance monitoring only |
+| `FLOCKLETTER_WORKSPACE_GIFTS=live`, `FLOCKLETTER_GIFT_DELIVERY=live` | Set last, once the rest are present |
+
+**Eligibility in live mode.** The brand needs an approved texting registration from `sms_registration`, a company and industry, operator verification, a paid lot or subscription payment older than the wait, and room under the probation cap. `gifts.status` lists any unmet reason.
+
+**Steps.** Deploy through staging, confirm `/api/health/version` and `/readyz`, buy the smallest credit lot with `gifts.purchase`, reconcile it, launch one $5 offer to the owner as a confirmed subscriber, claim it from the email, and confirm the Tremendous order, the reward link, the ledger and the Stripe payment match.
