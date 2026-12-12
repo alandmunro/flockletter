@@ -1,3 +1,4 @@
+import { OfficeCardPicker } from './OfficeCardPicker.js';
 import { OfficeHandoff } from './OfficeHandoff.js';
 import { useRef, useState } from 'react';
 import { parseDollars } from './gift-amount.js';
@@ -357,6 +358,7 @@ export function OfficeGiftPreparation({ api, brandId, refreshBalances }: Props) 
                   const result = await api.call<{ products: OfficeProduct[] }>('gifts.catalog', {
                     brandId,
                     face: draft.face,
+                    office: true,
                   });
                   setCatalog(result.products);
                   setReview(undefined);
@@ -367,23 +369,10 @@ export function OfficeGiftPreparation({ api, brandId, refreshBalances }: Props) 
             </button>
             <p>{draft.products.length} selected · Choose one or five to ten.</p>
             {catalog?.length === 0 && <p>No cards are available for this amount.</p>}
-            {catalog?.map((p) => (
-              <label key={p.id} className="office-product">
-                <input
-                  type="checkbox"
-                  checked={draft.products.includes(p.id)}
-                  disabled={draft.products.length >= 10 && !draft.products.includes(p.id)}
-                  onChange={() =>
-                    change({
-                      products: draft.products.includes(p.id)
-                        ? draft.products.filter((id) => id !== p.id)
-                        : [...draft.products, p.id],
-                    })
-                  }
-                />
-                {p.name}
-              </label>
-            ))}
+            {catalog && catalog.length > 0 && (
+              <OfficeCardPicker catalog={catalog} selected={draft.products}
+                onChange={(products) => change({ products })} />
+            )}
             {draft.products
               .filter((id) => !catalog?.some((p) => p.id === id))
               .map((id) => (

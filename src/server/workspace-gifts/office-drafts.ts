@@ -106,7 +106,7 @@ export async function executeOfficeDraft(
     'office_draft_conflict',
     'Reopen the latest version before reviewing.',
   );
-  const catalog = await provider.products(draft.content.face);
+  const catalog = await provider.products(draft.content.face, true);
   return {
     version: draft.version,
     products: catalog.filter((p) => draft.content.products.includes(p.id)),

@@ -51,6 +51,7 @@ export const workspaceGiftCommands = {
     {
       brandId,
       face,
+      office: z.boolean().optional(),
     },
   ),
   'gifts.purchase': command(

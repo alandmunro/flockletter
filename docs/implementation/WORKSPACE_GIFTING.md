@@ -118,3 +118,9 @@ D-073 lets the owner's verified brand send office gifts by email or print in pro
 | `FLOCKLETTER_GIFT_PROBATION_CENTS` or `FLOCKLETTER_GIFT_PROBATION_COMPLETED_BRANDS` | A monthly cap that covers the team batch, or the brand ID to lift the cap. |
 
 `gifts.status` lists any remaining eligibility reason. Prepare the roster under **Gifts**, review the cards, fund the shortfall, then launch.
+
+## Office gift card selection
+
+For D-073 office preparation, load the catalog with `office: true`. The server intersects [curated US product IDs](../../src/shared/office-catalog.ts) with current Tremendous USD SKUs at the requested value. Each of ten collections has 50 placements before eligibility filtering. Products can appear in several collections. Search spans eligible products. King Soopers uses the Kroger family card. The selector loads public card artwork directly from Tremendous without a referrer and keeps labels usable if images fail.
+
+[Catalog tests](../../tests/office-catalog.test.ts) use simulated provider responses. Before release, check staging eligibility, artwork, saved draft review and a changed denomination. Refresh IDs against the US gift card catalog when products change. Removed products require reselection.
