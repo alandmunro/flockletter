@@ -37,8 +37,16 @@ type Draft = {
   funding_intent: { key: string; face: number } | null;
   handoffs: Record<string, Dispatch>;
 };
-type OfficeMail = { from: string; allowed: ReadonlySet<string>; provider: Pick<SupportProvider, 'submit'> };
-export function configuredOfficeMail(env: NodeJS.ProcessEnv): OfficeMail | undefined {
+// Staging limits office email to controlled inboxes. Live office gifts (D-073) send to the
+// owner's reviewed roster address; `allowed: null` means no inbox allowlist applies.
+type OfficeMail = { from: string; allowed: ReadonlySet<string> | null; provider: Pick<SupportProvider, 'submit'> };
+export function configuredOfficeMail(env: NodeJS.ProcessEnv, live = false): OfficeMail | undefined {
+  if (live) {
+    const key = env.FLOCKLETTER_OFFICE_GIFT_EMAIL_KEY,
+      from = env.FLOCKLETTER_OFFICE_GIFT_EMAIL_FROM;
+    if (!key || !z.email().safeParse(from).success) return;
+    return { from: from!, allowed: null, provider: new ResendSupportProvider(key) };
+  }
   if (env.APP_ENV !== 'staging') return;
   const key = env.FLOCKLETTER_OFFICE_GIFT_EMAIL_KEY,
     from = env.FLOCKLETTER_OFFICE_GIFT_EMAIL_FROM;
@@ -369,7 +377,7 @@ export async function executeOfficeHandoff(
       "SELECT FROM subscribers WHERE lower(email_normalized)=lower($1) AND (removed_at IS NOT NULL OR state IN ('unsubscribed','complained','hard_bounced')) LIMIT 1",
       [address],
     );
-    if (!mail?.allowed.has(address.toLowerCase()) || suppressed.rowCount) {
+    if (!mail || (mail.allowed !== null && !mail.allowed.has(address.toLowerCase())) || suppressed.rowCount) {
       // An uncertain submission may already have been accepted. Preserve its original identity.
       if (retry) return { state: entry.state } as const;
       await write(sql, personId, { ...entry, state: 'suppressed' });
