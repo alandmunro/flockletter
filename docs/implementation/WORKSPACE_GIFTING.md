@@ -105,3 +105,16 @@ D-072 authorizes one live $5 purchase and claim in the owner's workspace. Record
 **Eligibility in live mode.** The brand needs an approved texting registration from `sms_registration`, a company and industry, operator verification, a paid lot or subscription payment older than the wait, and room under the probation cap. `gifts.status` lists any unmet reason.
 
 **Steps.** Deploy through staging, confirm `/api/health/version` and `/readyz`, buy the smallest credit lot with `gifts.purchase`, reconcile it, launch one $5 offer to the owner as a confirmed subscriber, claim it from the email, and confirm the Tremendous order, the reward link, the ledger and the Stripe payment match.
+
+## Live office gifts
+
+D-073 lets the owner's verified brand send office gifts by email or print in production without a texting registration. After the live $5 exercise passes, add these settings in Render production (values private, in Bitwarden SM):
+
+| Setting | Value |
+| --- | --- |
+| `FLOCKLETTER_OFFICE_GIFTS` | `live`. Without it production shows no office drafts or handoff. |
+| `FLOCKLETTER_OFFICE_GIFT_EMAIL_KEY`, `FLOCKLETTER_OFFICE_GIFT_EMAIL_FROM` | A production Resend sending key and its verified sender address. No inbox allowlist applies in production. |
+| `FLOCKLETTER_GIFT_FUNDING_BUFFER_CENTS` | The reserve kept above outstanding liability. Launch and each delivery recheck the settled Tremendous balance. |
+| `FLOCKLETTER_GIFT_PROBATION_CENTS` or `FLOCKLETTER_GIFT_PROBATION_COMPLETED_BRANDS` | A monthly cap that covers the team batch, or the brand ID to lift the cap. |
+
+`gifts.status` lists any remaining eligibility reason. Prepare the roster under **Gifts**, review the cards, fund the shortfall, then launch.

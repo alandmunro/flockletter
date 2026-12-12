@@ -38,7 +38,8 @@ export async function platformRuntime(config:Config,db:Database,auth:Authenticat
    const coverage=stagingOfficeCoverage(customer.gifts.provider,env);
    if(coverage) customer.gifts.opts.officeCoverage=coverage;
  }
- if(platform.giftFunding && customer.gifts && config.environment==='staging'){
+ // D-073: live office gifts check the settled production balance the same way as staging.
+ if(platform.giftFunding && customer.gifts && (config.environment==='staging' || (customer.gifts.opts.live && customer.gifts.opts.officeLive === true))){
    const funding=platform.giftFunding, gateway=customer.gifts.provider;
    if(gateway.officeBalance) customer.gifts.opts.officeCoverage=extra=>funding.coversOfficeOffers(extra,()=>gateway.officeBalance!());
  }

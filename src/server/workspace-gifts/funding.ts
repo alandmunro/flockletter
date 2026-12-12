@@ -297,7 +297,6 @@ export class GiftFunding {
   }
 
   async coversOfficeOffers(additional: number, readOrderBalance: () => Promise<unknown>) {
-    verified(!this.live);
     return this.platform.store.transaction(this.scope, async records => {
       // The caller serializes sandbox reservations through commit. Read liability before
       // the balance so a concurrently settled claim cannot be counted twice as available.

@@ -21,6 +21,8 @@ type Options = {
   officeOrigin?:string;
   officeCoverage?:(additional:number, sql:Sql)=>Promise<boolean>;
   officeDrafts?: boolean;
+  /** D-073: live office gifts also need this explicit production opt-in. */
+  officeLive?: boolean;
   email?:GiftNotificationEmail;
   live: boolean;
   waitMs: number | null;
@@ -57,6 +59,9 @@ export class WorkspaceGifts {
     readonly provider: GiftGateway,
     readonly opts: Options,
   ) {}
+  private officeOn() {
+    return this.opts.officeDrafts === true && (!this.opts.live || this.opts.officeLive === true);
+  }
   private now() {
     return this.opts.clock?.() ?? new Date();
   }
@@ -78,7 +83,7 @@ export class WorkspaceGifts {
     if (decision) return decision.kind !== 'complete';
     return this.opts.live ? !this.opts.completedProbation?.has(brand) : state !== 'complete';
   }
-  private async eligibility(sql: Sql, w: string, b: string, lots: Lot[], extra = 0) {
+  private async eligibility(sql: Sql, w: string, b: string, lots: Lot[], extra = 0, office = false) {
     const f = await giftWorkspaceOnboardingFacts(sql, w, b),
       subscriptionPayment = await firstWorkspacePayment(sql,w,this.opts.live),
       first = [...lots.filter(l=>l.account===this.provider.account && l.paidAt).map(l=>Date.parse(l.paidAt!)),
@@ -90,7 +95,13 @@ export class WorkspaceGifts {
       reasons.push('gifting_closed');
     if (await giftSendingHold(sql)) reasons.push('account_on_hold');
     const fixture = this.fixture(w);
-    if (
+    // D-073: live email or print office gifts from an operator-verified brand need no texting
+    // registration. Pauses, suspensions, the payment wait and the probation cap still apply.
+    const officeExempt = office && this.opts.live && this.opts.officeLive === true && this.opts.verifiedBrands?.has(b) === true;
+    if (officeExempt) {
+      if (f.probationState === 'paused' || f.probationState === 'suspended' || decision?.kind === 'paused')
+        reasons.push('registration_required');
+    } else if (
       !fixture &&
       (!f.companyId ||
         f.registrationState !== 'approved' ||
@@ -99,7 +110,7 @@ export class WorkspaceGifts {
         (!this.opts.live && !f.probationState))
     )
       reasons.push('registration_required');
-    if (this.opts.live && (!(decision ? ['probation','complete'].includes(decision.kind) : this.opts.verifiedBrands?.has(b)) || f.registrationSource !== 'sms_registration'))
+    if (this.opts.live && !officeExempt && (!(decision ? ['probation','complete'].includes(decision.kind) : this.opts.verifiedBrands?.has(b)) || f.registrationSource !== 'sms_registration'))
       reasons.push('operator_verification_required');
     if (first === undefined || this.opts.waitMs === null || now.getTime() - first < this.opts.waitMs)
       reasons.push('cleared_payment_wait');
@@ -114,7 +125,7 @@ export class WorkspaceGifts {
     return {
       eligible: reasons.length === 0,
       reasons,
-      brokerRequired: f.industry === 'REAL_ESTATE' || (!f.industry && !fixture),
+      brokerRequired: f.industry === 'REAL_ESTATE' || (!f.industry && !fixture && !officeExempt),
     };
   }
   async reserveOccurrence(
@@ -189,15 +200,15 @@ export class WorkspaceGifts {
       );
     });
     if (isOfficeHandoffCommand(name)) {
-      requireCondition(this.opts.officeDrafts && !this.opts.live && this.opts.officeOrigin,404,'office_handoff_off','Office gift handoff is unavailable.');
+      requireCondition(this.officeOn() && this.opts.officeOrigin,404,'office_handoff_off','Office gift handoff is unavailable.');
       return executeOfficeHandoff({db:this.db,gateway:this.provider,origin:this.opts.officeOrigin,now:()=>this.now(),
         coverage:this.opts.officeCoverage,mail:this.opts.officeMail,
-        eligibility:(sql,lots,extra)=>this.eligibility(sql,w,b,lots,extra),
+        eligibility:(sql,lots,extra)=>this.eligibility(sql,w,b,lots,extra,true),
         preparePurchase:(sql,key,face)=>this.preparePurchase(sql,w,b,key,face),
         checkout:lot=>this.openCheckout(w,lot), purchaseId:key=>operationId(w,b,key)},w,name,raw);
     }
     if (isOfficeDraftCommand(name)) {
-      requireCondition(this.opts.officeDrafts && !this.opts.live, 404, 'office_drafts_off', 'Office gift preparation is unavailable.');
+      requireCondition(this.officeOn(), 404, 'office_drafts_off', 'Office gift preparation is unavailable.');
       return executeOfficeDraft(this.db, this.provider, w, name, raw);
     }
     switch (name) {
@@ -316,7 +327,7 @@ export class WorkspaceGifts {
       return {
         currency: 'USD',
         canManage: manage,
-        ...(manage && this.opts.officeDrafts && !this.opts.live ? { officeDrafts: true } : {}),
+        ...(manage && this.officeOn() ? { officeDrafts: true } : {}),
         eligibility,
         available: balance,
         reserved: visibleLots.reduce((n, l) => n + l.reserved, 0),
@@ -954,6 +965,10 @@ export class WorkspaceGifts {
     });
   }
 }
+/** D-073: office gifts run in production only with live workspace gifting and their own flag. */
+export function liveOfficeGifts(environment: string, providerLive: boolean, env: NodeJS.ProcessEnv) {
+  return environment === 'production' && env.APP_ENV === 'production' && providerLive && env.FLOCKLETTER_OFFICE_GIFTS === 'live';
+}
 export function configuredWorkspaceGifts(
   db: Database,
   config: Parameters<typeof WorkspaceGiftProvider.configured>[0],
@@ -964,11 +979,13 @@ export function configuredWorkspaceGifts(
   const integer = (s: string | undefined) =>
     s && /^\d+$/.test(s) && Number.isSafeInteger(Number(s)) ? Number(s) : null;
   const days = integer(env.FLOCKLETTER_GIFT_WAIT_DAYS);
+  const officeLive = liveOfficeGifts(config.environment, provider.live, env);
   return new WorkspaceGifts(db, provider, {
     live: provider.live,
     officeOrigin: config.origin,
-    officeMail:configuredOfficeMail(env),
-    officeDrafts: config.environment !== 'production' && !provider.live,
+    officeMail:configuredOfficeMail(env, officeLive),
+    officeDrafts: (config.environment !== 'production' && !provider.live) || officeLive,
+    officeLive,
     email:configuredGiftNotificationEmail(config,env),
     waitMs: days === null ? null : days * day,
     monthlyCap: integer(env.FLOCKLETTER_GIFT_PROBATION_CENTS),

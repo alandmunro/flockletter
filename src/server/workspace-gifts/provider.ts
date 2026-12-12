@@ -285,7 +285,7 @@ export class WorkspaceGiftProvider implements GiftGateway {
     return response.json() as Promise<unknown>;
   }
   async officeBalance() {
-    verify(!this.live);
+    // A read-only balance lookup. Live office gifts (D-073) compare it with platform liability.
     return this.vendor('/funding_sources/BALANCE');
   }
   async products(face: number) {
