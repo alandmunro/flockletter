@@ -102,13 +102,13 @@ D-072 authorizes one live $5 purchase and claim in the owner's workspace. Record
 | `FLOCKLETTER_GIFT_FUNDING_TREMENDOUS_KEY`, `FLOCKLETTER_GIFT_FUNDING_BALANCE_ID`, `FLOCKLETTER_GIFT_FUNDING_MODE=live_readonly` | Balance monitoring only |
 | `FLOCKLETTER_WORKSPACE_GIFTS=live`, `FLOCKLETTER_GIFT_DELIVERY=live` | Set last, once the rest are present |
 
-**Eligibility in live mode.** The brand needs an approved texting registration from `sms_registration`, a company and industry, operator verification, a paid lot or subscription payment older than the wait, and room under the probation cap. `gifts.status` lists any unmet reason.
+**Eligibility in live mode.** Newsletter, birthday and texting gifts need an approved texting registration from `sms_registration`, a company and industry, operator verification, a paid lot or subscription payment older than the wait, and room under the probation cap. Office gifts from a brand in `FLOCKLETTER_GIFT_VERIFIED_BRANDS` skip the texting registration, industry and broker checks (D-073). `gifts.status` lists any unmet reason.
 
-**Steps.** Deploy through staging, confirm `/api/health/version` and `/readyz`, buy the smallest credit lot with `gifts.purchase`, reconcile it, launch one $5 offer to the owner as a confirmed subscriber, claim it from the email, and confirm the Tremendous order, the reward link, the ledger and the Stripe payment match.
+**Steps.** The owner's personal brand has no texting registration, so run the exercise through the office path with the settings in [Live office gifts](#live-office-gifts). Deploy through staging, confirm `/api/health/version` and `/readyz`, then create an office draft under **Gifts** with one email recipient (the owner) and a $5 face value. Fund the shortfall through Checkout, launch, claim from the email, and confirm the Tremendous order, the reward link, the ledger and the Stripe payment match.
 
 ## Live office gifts
 
-D-073 lets the owner's verified brand send office gifts by email or print in production without a texting registration. After the live $5 exercise passes, add these settings in Render production (values private, in Bitwarden SM):
+D-073 lets the owner's verified brand send office gifts by email or print in production without a texting registration. Add these settings in Render production together with `FLOCKLETTER_WORKSPACE_GIFTS=live` and `FLOCKLETTER_GIFT_DELIVERY=live`, because the live $5 exercise uses this path (values private, in Bitwarden SM):
 
 | Setting | Value |
 | --- | --- |
