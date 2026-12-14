@@ -77,4 +77,37 @@
 .office-prep fieldset { margin: 1rem 0; min-width: 0; }
 .office-prep .office-preview { padding: 1rem; background: #fff7f8; border-inline-start: 3px solid var(--accent); }
 .office-preview p { white-space: pre-wrap; }
-.office-product { display: block; margin-block: .4rem; }
+
+.office-picker { container-type: inline-size; }
+.office-picker .wg-actions label { min-width: 0; flex: 1 1 15rem; }
+.office-picker :is(select, input[type=search]) { display: block; width: 100%; box-sizing: border-box; }
+.office-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+  max-height: 62vh;
+  overflow: auto;
+  padding: .3rem;
+}
+@container (min-width: 32rem) {
+  .office-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 50rem) {
+  .office-card-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+.office-card-grid .office-product {
+  display: block;
+  margin: 0;
+  border: 2px solid var(--border);
+  border-radius: .8rem;
+  padding: .55rem;
+  cursor: pointer;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.office-product img { width: 100%; aspect-ratio: 675 / 425; object-fit: contain; border-radius: .5rem; }
+.office-product span { display: flex; align-items: start; gap: .4rem; }
+.office-product input[type=checkbox] { width: 1rem; height: 1rem; flex: none; margin: .15rem 0; }
+.office-product:has(:checked) { background: #fff7f8; border-color: var(--accent); }
+.office-product:focus-within { outline: 2px solid currentColor; }
+.office-product:has(:disabled:not(:checked)) { cursor: default; opacity: .65; }

@@ -203,7 +203,7 @@ export async function executeOfficeHandoff(
         'Refresh the funding summary before checkout.',
       );
       if (pending) return ports.preparePurchase(sql, pending.key, pending.face);
-      const issues = officeDraftIssues(d.content, await ports.gateway.products(d.content.face));
+      const issues = officeDraftIssues(d.content, await ports.gateway.products(d.content.face, true));
       requireCondition(!issues.length, 422, 'office_draft_review', issues.join(' '));
       const next = { key: ports.purchaseId(id + operationKey), face: expectedFace };
       await sql.query('UPDATE office_gift_drafts SET funding_intent=$2 WHERE id=$1', [
@@ -218,7 +218,7 @@ export async function executeOfficeHandoff(
     const { brokerConfirmed } = commands[name].schema.parse(raw);
     return transaction(async (sql, d) => {
       if (d.campaign_id) return { campaignId: d.campaign_id };
-      const catalog = await ports.gateway.products(d.content.face);
+      const catalog = await ports.gateway.products(d.content.face, true);
       const issues = officeDraftIssues(d.content, catalog);
       requireCondition(!issues.length, 422, 'office_draft_review', issues.join(' '));
       const cost = d.content.people.length * d.content.face;

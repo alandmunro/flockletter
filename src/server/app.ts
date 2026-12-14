@@ -50,7 +50,7 @@ export function createApp(config: Config, service?: CommandService, auth?: Authe
     fontSrc: ["'self'"],
     connectSrc: ["'self'", ...(clerkOrigin ? [clerkOrigin, 'https://*.protect.clerk.com:*'] : [])],
     workerSrc: clerkOrigin ? ["'self'", 'blob:'] : ["'self'"],
-    imgSrc: ["'self'", 'blob:', 'data:', 'https://img.clerk.com'],
+    imgSrc: ["'self'", 'blob:', 'data:', 'https://img.clerk.com', 'https://api.tremendous.com/product_images/', 'https://prod.trmd-media.com'],
     styleSrc: ["'self'", "'unsafe-inline'"], frameSrc: ["'self'", ...clerkScriptAndFrameHosts],
     objectSrc: ["'none'"], baseUri: ["'none'"], formAction: ["'self'"], upgradeInsecureRequests: hosted ? [] : null,
   } }, crossOriginEmbedderPolicy: false, strictTransportSecurity: hosted ? undefined : false }));

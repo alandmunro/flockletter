@@ -219,8 +219,10 @@ export class WorkspaceGifts {
         await this.db.tenant(w,sql=>saveGiftNotificationPreferences(sql,w,d.operationKey,{lowCredit:d.lowCredit,campaignEnded:d.campaignEnded}));
         return {saved:true};
       }
-      case 'gifts.catalog':
-        return { products: await this.provider.products(cmds[name].schema.parse(raw).face) };
+      case 'gifts.catalog': {
+        const { face, office } = cmds[name].schema.parse(raw);
+        return { products: await this.provider.products(face, office) };
+      }
       case 'gifts.purchase': {
         const d = cmds[name].schema.parse(raw);
         return this.purchase(w, b, d.operationKey, d.face);

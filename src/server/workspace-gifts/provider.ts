@@ -1,3 +1,4 @@
+import { krogerId, officeCardIds } from '../../shared/office-catalog.js';
 import Stripe from 'stripe';
 import { z } from 'zod';
 import { AppError, requireCondition } from '../errors.js';
@@ -18,7 +19,7 @@ export interface GiftGateway {
   checkout(w: string, lot: Lot): Promise<{ id: string; url: string | null; expired: boolean }>;
   payment(w: string, lot: Lot): Promise<{ payment: string; charge: string; paidAt: string } | null>;
   refund(w: string, lot: Lot, amount: number): Promise<{ id: string; amount: number }>;
-  products(face: number): Promise<{ id: string; name: string }[]>;
+  products(face: number, office?: boolean): Promise<{ id: string; name: string }[]>;
   order(o: GiftOffer, c: GiftCampaign): Promise<{ order: string; reward: string }>;
   canceledReceipt?(offer:GiftOffer):Promise<boolean>;
   link(reward: string): Promise<string>;
@@ -288,7 +289,7 @@ export class WorkspaceGiftProvider implements GiftGateway {
     // A read-only balance lookup. Live office gifts (D-073) compare it with platform liability.
     return this.vendor('/funding_sources/BALANCE');
   }
-  async products(face: number) {
+  async products(face: number, office = false) {
     const { products } = z
       .object({ products: z.array(z.unknown()) })
       .parse(await this.vendor('/products?country=US&currency=USD'));
@@ -309,6 +310,12 @@ export class WorkspaceGiftProvider implements GiftGateway {
         })
       )
         continue;
+      if (office) {
+        if (officeCardIds.has(p.id)) {
+          found.set(p.id, { id: p.id, name: p.id === krogerId ? 'King Soopers (Kroger gift card)' : p.name });
+        }
+        continue;
+      }
       // Gift cards only. Exclude cash transfers and prepaid debit instruments.
       if (
         /^(Starbucks|Amazon|Target|Chipotle|Dunkin|Panera|DoorDash|Uber Eats|Home Depot|Lowe)/i.test(p.name)
