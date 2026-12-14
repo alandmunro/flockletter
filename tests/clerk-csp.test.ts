@@ -77,3 +77,12 @@ describe('Clerk signup browser policy', () => {
     });
   });
 });
+
+it('permits gift card artwork and its redirect target only for images', async () => {
+  const policy = await fetchPolicy({ APP_ENV: 'test', APP_ORIGIN: 'http://127.0.0.1' });
+  for (const source of ['https://api.tremendous.com/product_images/', 'https://prod.trmd-media.com']) {
+    expect(policy['img-src']).toContain(source);
+    expect(policy['script-src']).not.toContain(source);
+    expect(policy['connect-src']).not.toContain(source);
+  }
+});
