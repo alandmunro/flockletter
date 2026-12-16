@@ -37,7 +37,15 @@ export type ApplyImportResult = {
   declaration: typeof practiceImportDeclaration;
   rows: { row: number; outcome: ApplyOutcome; subscriberId?: string }[];
 };
+export type ProfileChange = {
+  row: number;
+  action: 'new' | 'update' | 'unchanged' | 'protected' | 'conflict' | 'duplicate' | 'invalid';
+  fields: (keyof ImportProfileColumns)[];
+  reason?: ImportIssue | 'phone_conflict' | 'protected_contact';
+};
+export type ImportReview = { token: string; changes: ProfileChange[] };
 export type ImportPreviewResult = {
+  review?: ImportReview;
   rows: number;
   invalid: number;
   duplicates: number;

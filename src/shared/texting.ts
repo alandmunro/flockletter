@@ -148,14 +148,21 @@ const id = z.uuid();
 const key = z.string().regex(/^[A-Za-z0-9_-]{16,128}$/, 'Use a stable operation key of 16–128 letters, digits, dashes or underscores.');
 const body = z.string().min(1).max(1600);
 export const shortName = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/, 'Use 3–30 lowercase letters, digits or dashes.');
+export const ownerTextLimits=z.object({
+  start:z.number().int().min(8).max(20),
+  end:z.number().int().min(9).max(21),
+  monthly:z.number().int().min(1).max(31),
+}).strict().refine(value=>value.start<value.end,'Select a nonempty local sending window.');
+export type OwnerTextLimits=z.infer<typeof ownerTextLimits>;
+
 export const textingCommands = {
   ...textingOnboardingCommands,
   ...textingPlanCommands,
   ...textingReportCommands,
   'sms.status': descriptor('Read texting setup for this workspace: registration state and number per company, allowance use and the settings still needed before sending. Never returns provider credentials.', 'read', false, {}),
-  'sms.configure': descriptor('Set the workspace short name, notification email, time zone, the optional sign-up fields (name, phone, birthday, anniversary) and whether people may sign up for texts without an email.', 'owner', true, {
+  'sms.configure': descriptor('In practice mode, optionally narrow local sending hours and monthly frequency or clear those restrictions with null. Set the workspace short name, notification email, time zone, the optional sign-up fields (name, phone, birthday, anniversary) and whether people may sign up for texts without an email.', 'owner', true, {
     operationKey: key, expectedRevision: z.number().int().positive(), shortName: shortName.optional(), notificationEmail: z.email().max(254).nullable().optional(),
-    timeZone: z.string().max(64).optional(), phoneField: z.boolean().optional(), birthdayField: z.boolean().optional(), anniversaryField: z.boolean().optional(),
+    ownerLimits:ownerTextLimits.nullable().optional(), timeZone: z.string().max(64).optional(), phoneField: z.boolean().optional(), birthdayField: z.boolean().optional(), anniversaryField: z.boolean().optional(),
     anniversaryLabel: z.string().trim().min(1).max(40).optional(), nameField: z.boolean().optional(), phoneOnlySignup: z.boolean().optional() }),
   'sms.contacts': descriptor('List text contacts with their consent state per company, including numbers that are not textable.', 'owner', false, {
     filter: z.enum(['all', 'not_textable', 'opted_out', 'pending']).default('all'), cursor: id.optional(), limit: z.number().int().min(1).max(100).default(50) }),

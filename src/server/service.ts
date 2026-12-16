@@ -26,6 +26,7 @@ import type {PrivateListmonk} from './campaign/private-listmonk.js';
 import {isListmonkMethod,requiresSimulationGrant,type RehearsalTransport} from '../shared/rehearsal.js';
 import { DeliveryWorker } from './campaign/delivery-worker.js';
 import { practiceUsage, utcPeriod, workspaceAccess } from './campaign/access.js';
+import { reviewProfiles } from './subscribers/import-review.js';
 import { previewImport } from './subscribers/import-preview.js';
 import { applyPracticeImport } from './subscribers/apply-import.js';
 import { practiceImportRows } from '../shared/import-preview.js';
@@ -328,6 +329,7 @@ export class CommandService {
         const input=commands[name].schema.parse(raw);
         await audienceBrand(sql,actor,input.brandId);
         const preview = await previewImport(sql,input);
+        if (input.reviewChanges) preview.review = await reviewProfiles(sql,actor,input);
         return this.practiceImportsEnabled ? {...preview, practiceRowLimit: practiceImportRows} : preview;
       }
       case 'audience.applyPracticeImport': {

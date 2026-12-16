@@ -73,7 +73,14 @@ export type DeliveryOutcomesPage = {
   total:number;nextCursor:string|null;observedAt:string;
 };
 export type CustomerSenderProfile={fromName:string;fromEmail:string;replyTo:string;organization:string;postalAddress:string;revision:number};
+export type ReviewInsights = {
+  comparison?: {previous:number;current:number;added:number;removed:number};
+  changes?: string[];
+  details?: {label:string;previous:string;current:string}[];
+  overlap: {campaigns:number;greetings:number;unique:number};
+};
 export type DeliveryView = {
+  insights?: ReviewInsights;
   giftCampaignId?:string;purpose:'broadcast'|'test';testDay:string|null;testAdmittedAt:string|null;
   senderProfile?:CustomerSenderProfile|null;
   id:string; brandId:string; campaignId:string; version:number; subject:string;

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export type AudienceImportRow = { row: number; outcome: string; subscriberId?: string };
+export type AudienceImportRow = { row: number; outcome: string; subscriberId?: string; updatedFields?: string[] };
 
 export function AudienceImportResults({
   rows,
@@ -14,6 +14,7 @@ export function AudienceImportResults({
   const [page, setPage] = useState(0);
   const pageSize = 50;
   const start = page * pageSize;
+  const updatedCount=rows.filter(row=>row.updatedFields?.length).length;
   const counts = rows.reduce<Record<string, number>>((acc, row) => {
     acc[row.outcome] = (acc[row.outcome] ?? 0) + 1;
     return acc;
@@ -34,6 +35,7 @@ export function AudienceImportResults({
           .map(([outcome, count]) => `${count} ${outcome.replaceAll('_', ' ')}`)
           .join(' · ')}
       </p>
+      {updatedCount>0&&<p>{updatedCount} {updatedCount===1?'profile':'profiles'} updated</p>}
       <table>
         <thead>
           <tr>
@@ -46,7 +48,7 @@ export function AudienceImportResults({
           {rows.slice(start, start + pageSize).map((row) => (
             <tr key={row.row}>
               <td>{row.row}</td>
-              <td>{row.outcome.replaceAll('_', ' ')}</td>
+              <td>{row.outcome.replaceAll('_', ' ')}{row.updatedFields?.length ? ' · Profile updated' : ''}</td>
               <td>
                 {row.subscriberId && ['pending_added', 'kept_pending'].includes(row.outcome) ? (
                   <button

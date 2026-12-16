@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database, Sql } from '../db.js';
 import { lockWorkspace } from '../workspace-lock.js';
-import { audit, localParts, nextWindow, readSettings, requireSettings, smsRecipientZones } from '../texting/storage.js';
+import { audit, localParts, nextWindow, sendingPolicy, requireSettings, smsRecipientZones } from '../texting/storage.js';
 import { annualOccurrence, recipientZones } from './calendar.js';
 import { dateSources, smsRoute, type DateKind, type DateSource } from './sources.js';
 import type { DateSettings } from '../../shared/date-automations.js';
@@ -18,7 +18,7 @@ export const activeDefinitions = `SELECT a.*,r.settings FROM date_automations a 
 export const replannableOccurrence = `date_occurrences.state='planned' OR date_occurrences.reason IN ('definition_paused','date_changed')`;
 
 export async function annualPolicy(sql:Sql,workspace:string) {
-  const settings=await readSettings(sql,workspace);
+  const {settings}=await sendingPolicy(sql,workspace);
   return {catchUpDays:requireSettings(settings,['annual_catch_up_days']).annual_catch_up_days,
     smsStart:settings.send_window_start_hour, smsEnd:settings.send_window_end_hour};
 }

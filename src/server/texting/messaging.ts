@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { Database, Sql } from '../db.js';
 import { lockWorkspace } from '../workspace-lock.js';
 import { encodeText, helpText, type ConsentState } from '../../shared/texting.js';
-import { audit, nextWindow, readSettings, requireSettings, sendingSettings, smsRecipientZones, type Interface, type SettingValues } from './storage.js';
+import { audit, nextWindow, readSettings, sendingPolicy, requireSettings, sendingSettings, smsRecipientZones, type Interface, type SettingValues } from './storage.js';
 import { bodyDigest, messageRank, type AccountCredentials, type CredentialSeal, type SendResult, type TwilioMessagingPort } from './twilio.js';
 import { probationHold } from './probation.js';
 
@@ -130,7 +130,7 @@ export class TextingMessaging {
       catch { return defer(new Date(now.getTime() + 5 * 60000), 'send_authority_unavailable'); }
       if (!authorized) return skip('send_authority_revoked');
     }
-    const settings = await readSettings(sql, workspace, this.options.defaults);
+    const {settings} = await sendingPolicy(sql, workspace, this.options.defaults);
     if (this.options.practiceBilling) {
       const plan = await practicePlanLimits(sql, workspace, now, settings, row.created_at);
       if (plan.hold === 'texting_plan_cancelled') return skip(plan.hold);

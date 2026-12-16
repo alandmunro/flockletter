@@ -908,3 +908,36 @@ it('dispatches one annual greeting through mock Twilio, and checks cancellation 
   expect(messages).toHaveLength(2);
   expect(messages).toEqual(expect.arrayContaining([expect.objectContaining({contact_id:one,state:'delivered',rendered_body:expect.stringMatching(/anniversary.*STOP/i)}),expect.objectContaining({contact_id:two,state:'skipped'})]));
 });
+
+it('restricts practice marketing within operator limits, isolates tenants and fails closed after an operator change',async()=>{
+  type View={profile:{revision:number};sendingLimits:{owner:unknown;bounds:{start:number;end:number;monthly:number};effective:unknown;conflict:boolean}};
+  const status=(actor=A)=>run<View>('sms.status',{},actor);
+  const a=await status(),other=await status(B);
+  const bounds=a.sendingLimits.bounds;
+  const ownerLimits={start:bounds.start+1,end:bounds.end-1,monthly:1};
+  const input={operationKey:key(),expectedRevision:a.profile.revision,ownerLimits};
+  await expect(run('sms.configure',{...input,ownerLimits:{...ownerLimits,monthly:bounds.monthly+1}})).rejects.toMatchObject({code:'texting_limit_widened'});
+  await expect(run('sms.configure',input,{...A,userId:'user_former_owner'})).rejects.toMatchObject({code:'owner_required'});
+  const draft=await run<{id:string;revision:number}>('sms.draft',{
+    operationKey:key(),companyId:company[A.workspaceId],body:'Practice limits check',
+  });
+  const request={id:draft.id,expectedRevision:draft.revision};
+  const before=await run<{digest:string}>('sms.review',request);
+  const changed=await run('sms.configure',input);
+  await expect(run('sms.configure',{...input,operationKey:key()})).rejects.toMatchObject({code:'revision_conflict'});
+  await expect(run('sms.confirm',{...request,operationKey:key(),digest:before.digest})).rejects.toMatchObject({code:'review_changed'});
+  expect(await run('sms.review',request)).toMatchObject({effectiveLimits:ownerLimits});
+  expect(await run('sms.configure',input)).toEqual(changed);
+  expect((await status()).sendingLimits).toMatchObject({owner:ownerLimits,effective:ownerLimits,conflict:false});
+  expect((await status(B)).sendingLimits).toEqual(other.sendingLimits);
+  const {annualPolicy}=await import('../src/server/date-automations/planner.js');
+  expect(await db.tenant(A.workspaceId,sql=>annualPolicy(sql,A.workspaceId))).toMatchObject({smsStart:ownerLimits.start,smsEnd:ownerLimits.end});
+  await setting('send_window_start_hour',ownerLimits.end,A.workspaceId);
+  expect((await status()).sendingLimits).toMatchObject({effective:null,conflict:true});
+  await run('sms.configure',{operationKey:key(),expectedRevision:(await status()).profile.revision,ownerLimits:null});
+  expect((await status()).sendingLimits.owner).toBeNull();
+  await setting('send_window_start_hour',bounds.start,A.workspaceId);
+  const audit=await rows(A.workspaceId,"SELECT old_value,new_value FROM sms_audit WHERE action='texting.owner_limits' ORDER BY at");
+  expect(audit).toHaveLength(2);
+  expect(audit).toContainEqual({old_value:null,new_value:ownerLimits});
+});

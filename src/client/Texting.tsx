@@ -3,13 +3,14 @@ import { TextingReport } from './TextingReport.js';
 import type { PracticePlanStatus } from '../shared/texting-commercial.js';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { operationKey, type Api } from './api.js';
-import { blockedCharacters, encodeText, plainText } from '../shared/texting.js';
+import { type OwnerTextLimits, blockedCharacters, encodeText, plainText } from '../shared/texting.js';
 import { TextingOnboarding } from './TextingOnboarding.js';
 
 // FL-SMS-007/008/011/015: the workspace texting page. Every action calls the same commands as the API and MCP.
-type Status = { mode: string; practicePlan?: PracticePlanStatus | null; onboardingAvailable?: boolean; profile: null | { shortName: string | null; notificationEmail: string | null; timeZone: string; phoneField: boolean; birthdayField: boolean; anniversaryField: boolean; anniversaryLabel: string; nameField: boolean; phoneOnlySignup: boolean; revision: number };
+type LimitsView={bounds:OwnerTextLimits|null;owner:OwnerTextLimits|null;effective:OwnerTextLimits|null;conflict:boolean};
+type Status = { sendingLimits?:LimitsView; mode: string; practicePlan?: PracticePlanStatus | null; onboardingAvailable?: boolean; profile: null | { shortName: string | null; notificationEmail: string | null; timeZone: string; phoneField: boolean; birthdayField: boolean; anniversaryField: boolean; anniversaryLabel: string; nameField: boolean; phoneOnlySignup: boolean; revision: number };
   companies: { id: string; name: string; registration: string; number: string | null; numberState: string | null; canSend: boolean; sendingHold?: string | null }[]; usage: { month: string; used: number; reserved: number; allowance: number | null }; settingsNeeded: string[] };
-type Review = { id: string; revision: number; preview: string; encoding: string; perSegment: number; recipients: number; segments: number; gsm7Recipients: number; ucs2Recipients: number;
+type Review = { effectiveLimits?:OwnerTextLimits|null; id: string; revision: number; preview: string; encoding: string; perSegment: number; recipients: number; segments: number; gsm7Recipients: number; ucs2Recipients: number;
   allowance: { total: number | null; remaining: number | null; afterSend: number | null }; daysNeeded: number | null; links: { link: string; allowed: boolean }[]; gaps: string[]; digest?: string };
 type Contact = { id: string; phone: string; name: string | null; textable: boolean; notTextableReason: string | null; consents: { companyId: string; state: string }[] };
 const gapText: Record<string, string> = {
@@ -68,9 +69,11 @@ export function Texting({ api, manage = true, onOpenAudience }: { api: Api; mana
       <p className="help">Segments this month: {status.usage.used} used, {status.usage.reserved} in progress{status.usage.allowance !== null ? `, of ${status.usage.allowance}` : ''}.</p>
       {status.settingsNeeded.length > 0 && <p className="notice">Platform setup still needs {new Intl.ListFormat('en').format(status.settingsNeeded.map(key => key.replaceAll('_', ' ')))}.</p>}
     </section>
-    {manage && status.onboardingAvailable && <TextingOnboarding onOpenAudience={onOpenAudience} api={api} companies={status.companies} refreshCompanies={load} />}
+    {manage && status.onboardingAvailable && <TextingOnboarding profileRevision={status.profile?.revision??1} onOpenAudience={onOpenAudience} api={api} companies={status.companies} refreshCompanies={load} />}
     {manage && status.practicePlan && <TextingPracticePlan key={status.practicePlan.revision} api={api} busy={busy} act={act} plan={status.practicePlan} />}
     {status.onboardingAvailable && status.companies.length > 0 && <TextingReport key={status.companies.map(company => company.id).join(',')} api={api} companies={status.companies} manage={manage} />}
+    {manage && status.sendingLimits && <SendingLimits key={'limits-'+(status.profile?.revision??1)} api={api}
+      limits={status.sendingLimits} revision={status.profile?.revision??1} busy={busy} act={act}/>}
     {manage && <Profile key={status.profile?.revision ?? 1} api={api} status={status} busy={busy} act={act} />}
     {status.companies.length > 0
       ? <Composer api={api} companies={status.companies} busy={busy} act={act} />
@@ -80,6 +83,34 @@ export function Texting({ api, manage = true, onOpenAudience }: { api: Api; mana
   </>;
 }
 type Act = (action: () => Promise<unknown>) => Promise<void>;
+function SendingLimits({api,limits,revision,busy,act}:{api:Api;limits:LimitsView;revision:number;busy:boolean;act:Act}){
+  const {bounds,owner,effective}=limits;
+  const [values,setValues]=useState(owner??bounds);
+  const key=useRef(operationKey());
+  function save(value:OwnerTextLimits|null) {
+    void act(async()=>{await api.call('sms.configure',{operationKey:key.current,expectedRevision:revision,ownerLimits:value});key.current=operationKey();});
+  }
+  return <section className="card">
+    <h2>Practice sending limits</h2>
+    <p>Set tighter hours in each recipient’s time zone and a monthly limit per contact. Operator limits always apply.</p>
+    {effective&&<p>Effective hours {effective.start}:00 to {effective.end}:00 · Up to {effective.monthly} marketing texts per month</p>}
+    {limits.conflict&&<p role="alert">Sending is on hold. Review the current operator limits and choose a new window.</p>}
+    {bounds&&values?<form onSubmit={e=>{e.preventDefault();save(values);}}><fieldset disabled={busy}>
+      <legend>Workspace restrictions</legend>
+      <p>Operator hours {bounds.start}:00 to {bounds.end}:00 · Maximum {bounds.monthly} per month</p>
+      {(['start','end','monthly'] as const).map(field=><label key={field}>
+        {{start:'Start hour (local)',end:'Stop before hour (local)',monthly:'Monthly texts per contact'}[field]}
+        <input type="number" required step="1" min={field==='monthly'?1:bounds.start+(field==='end'?1:0)}
+          max={field==='monthly'?bounds.monthly:bounds.end-(field==='start'?1:0)}
+          value={values[field]||''} onChange={e=>{key.current=operationKey();setValues({...values,[field]:Number(e.target.value)});}}/>
+      </label>)}
+      {values.start>=values.end&&<p role="alert">The end must be later than the start.</p>}
+      <button type="submit" className="btn" disabled={values.start>=values.end}>Save sending limits</button>
+    </fieldset></form>:<p>Operator setup is incomplete.</p>}
+    {owner&&<button className="btn secondary" type="button" disabled={busy} onClick={()=>{key.current=operationKey();save(null);}}>Use operator defaults</button>}
+  </section>;
+}
+
 function Profile({ api, status, busy, act }: { api: Api; status: Status; busy: boolean; act: Act }) {
   const p = status.profile;
   const [form, setForm] = useState({ shortName: p?.shortName ?? '', notificationEmail: p?.notificationEmail ?? '', timeZone: p?.timeZone ?? 'America/New_York', phoneField: p?.phoneField ?? false, birthdayField: p?.birthdayField ?? false, anniversaryField: p?.anniversaryField ?? false, anniversaryLabel: p?.anniversaryLabel ?? 'Anniversary', nameField: p?.nameField ?? false, phoneOnlySignup: p?.phoneOnlySignup ?? false });
@@ -120,6 +151,7 @@ function Composer({ api, companies, busy, act }: { api: Api; companies: Status['
     {review && <div className="notice"><p><strong>{review.recipients}</strong> recipients · <strong>{review.segments}</strong> segments ({review.ucs2Recipients} use the 70-character limit)
       {review.allowance.remaining !== null && ` · ${review.allowance.remaining} segments left this month, ${review.allowance.afterSend} after this send`}
       {review.daysNeeded && review.daysNeeded > 1 && ` · takes about ${review.daysNeeded} days at your daily limit`}.</p>
+      {review.effectiveLimits&&<p>Local hours {review.effectiveLimits.start}:00 to {review.effectiveLimits.end}:00 · Up to {review.effectiveLimits.monthly} marketing texts per contact each month</p>}
       <p className="help">Example: {review.preview}</p>
       {review.gaps.map(g => <p key={g} className="notice error">{gapText[g] ?? g}</p>)}
       <label>Schedule (optional)<input type="datetime-local" value={schedule} onChange={e => setSchedule(e.target.value)} /></label>

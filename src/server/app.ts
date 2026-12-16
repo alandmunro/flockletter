@@ -167,7 +167,8 @@ export function createApp(config: Config, service?: CommandService, auth?: Authe
       res.once('finish', release); res.once('close', release);
     }
     // Base64 CSV payload plus the bounded metadata fields and their JSON encoding.
-    const csvRequestBytes = 4 * Math.ceil(importLimits.bytes / 3) + 8192;
+    // Each selected update row can add four digits and a comma to a full-size CSV.
+    const csvRequestBytes = 4 * Math.ceil(importLimits.bytes / 3) + 8192 + importLimits.rows * 5;
     const limit =
       name === 'asset.uploadBatch' ? '29mb'
       : (name === 'campaign.previewHtmlImport' || name === 'campaign.commitHtmlImport') ? IMPORTED_HTML_IMPORT_ENVELOPE_BYTES

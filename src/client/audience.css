@@ -295,3 +295,12 @@
 .campaign-results input[type="checkbox"] {
   width: auto;
 }
+
+.import-changes { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+.import-changes h4 { margin: 0; }
+.import-changes-table { overflow-x: auto; margin: .75rem 0; max-height: 24rem; }
+.import-changes-table table { width: 100%; border-collapse: collapse; font-size: .93rem; }
+.import-changes-table th, .import-changes-table td { padding: .55rem .45rem; text-align: left; border-bottom: 1px solid var(--border); }
+.import-changes-table thead th { position: sticky; top: 0; background: #fff7f8; color: var(--wine); }
+.import-changes-table th:first-child { white-space: nowrap; }
+.import-changes-table label { white-space: nowrap; }

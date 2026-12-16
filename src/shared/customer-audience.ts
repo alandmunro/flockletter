@@ -24,6 +24,8 @@ export const audiencePolicyInput = {
 const importInput = {
   ...importPreviewInput.shape,
   operationKey,
+  reviewToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  updateRows: z.array(z.number().int().min(2).max(2501)).max(2500).optional(),
   permissionAffirmed: z.literal(true),
   source: z.string().trim().min(3).max(250),
   confirmWithoutEmail: z.boolean().optional(),
@@ -45,7 +47,7 @@ export const customerAudienceCommands = {
     audiencePolicyInput,
   ),
   'audienceOnboarding.import': commandDefinition(
-    'Import up to 2,500 CSV rows (1 MiB) for one brand with permission. Immediate subscription additionally requires audience:confirm and the current consent policy. Existing suppression is preserved.',
+    'Import up to 2,500 CSV rows (1 MiB) for one brand with permission. Immediate subscription additionally requires audience:confirm and the current consent policy. Existing suppression is preserved. Only update explicitly selected profile rows with the matching preview token.',
     'audience:write',
     true,
     importInput,

@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import type { Sql } from '../db.js';
 import { requireCondition } from '../errors.js';
-import { areaCodeZones, textingSettings, type TextingSettingKey } from '../../shared/texting.js';
+import { ownerTextLimits, areaCodeZones, textingSettings, type TextingSettingKey } from '../../shared/texting.js';
 
 export type Interface = 'ui' | 'api' | 'mcp' | 'worker' | 'webhook' | 'signup_page' | 'operator_ui' | 'operator_api' | 'operator_mcp';
 export type SettingValues = { [K in TextingSettingKey]?: (typeof textingSettings)[K]['kind'] extends 'int' ? number : string[] };
@@ -18,6 +18,30 @@ export function requireSettings<K extends TextingSettingKey>(values: SettingValu
   const missing = keys.filter(key => values[key] === undefined || values[key] === null);
   requireCondition(!missing.length, 409, 'texting_setting_required', 'An operator must set these texting settings first: ' + missing.join(', ') + '.');
   return values as { [P in K]: NonNullable<SettingValues[P]> };
+}
+export function policyBounds(settings:SettingValues){
+  const {send_window_start_hour:start,send_window_end_hour:end,contact_monthly_limit:monthly}=settings;
+  return start!==undefined && end!==undefined && monthly!==undefined && start<end ? {start,end,monthly}:null;
+}
+
+// Apply the optional owner restriction after operator workspace overrides. Missing
+// required limits must remain missing. The registration disclosure keeps the operator ceiling.
+export async function sendingPolicy(sql:Sql,workspace:string,defaults?:SettingValues){
+  const settings=await readSettings(sql,workspace,defaults);
+  const raw=(await sql.query('SELECT owner_limits FROM sms_workspace_profile WHERE workspace_id=$1',[workspace])).rows[0]?.owner_limits;
+  const bounds=policyBounds(settings);
+  if(raw==null)return {settings,bounds,conflict:false};
+  const parsed=ownerTextLimits.safeParse(raw);
+  if(!parsed.success||!bounds){
+    delete settings.send_window_start_hour;
+    return {settings,bounds,conflict:true};
+  }
+  settings.send_window_start_hour=Math.max(bounds.start,parsed.data.start);
+  settings.send_window_end_hour=Math.min(bounds.end,parsed.data.end);
+  settings.contact_monthly_limit=Math.min(bounds.monthly,parsed.data.monthly);
+  const conflict=settings.send_window_start_hour>=settings.send_window_end_hour;
+  if(conflict)delete settings.send_window_start_hour;
+  return {settings,bounds,conflict};
 }
 export const sendingSettings = ['send_window_start_hour', 'send_window_end_hour', 'contact_monthly_limit', 'carrier_daily_limit', 'monthly_segment_allowance', 'link_life_days', 'opt_out_words'] as const;
 

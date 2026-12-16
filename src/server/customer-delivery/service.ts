@@ -1,3 +1,4 @@
+import { buildReviewContext } from './review-insights.js';
 import { attachEmailGift, checkGiftApproval, giftCampaignContent, giftDeliveryAllowed, reviewCampaignGifts } from '../workspace-gifts/delivery.js';
 import {eligibleBroadcastContacts,selectedDelivery,deliveryProviders,selectDeliveryProvider} from './selection.js';
 import {externalDelivery} from '../../shared/customer-delivery.js';
@@ -288,6 +289,11 @@ export class CustomerDelivery {
     }
     const frozen=await deliveryRow(sql,id,input.brandId);
     if(input.giftCampaignId)await reviewCampaignGifts(sql,actor,frozen,input.giftCampaignId,this.options.origin,this.options.giftDelivery!);
+    if (!testSubscriberId && !annual) {
+      frozen.review_context=await buildReviewContext(sql,frozen,input.segmentId??null,Boolean(input.dueAt));
+      await sql.query('UPDATE customer_deliveries SET review_context=$3 WHERE brand_id=$1 AND id=$2',
+        [input.brandId,id,JSON.stringify(frozen.review_context)]);
+    }
     const result=await deliveryView(sql,frozen);
     return testSubscriberId?{...result,purpose:'test' as const,testSubscriberId} satisfies TestDeliveryReview:result;
   }

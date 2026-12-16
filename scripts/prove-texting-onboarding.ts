@@ -33,6 +33,15 @@ async function prove(page: Page, origin: string, reviewEvidence: () => Promise<v
   await page.goto(origin);
   await rejectOptionalCookies(page);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Texting', exact: true }).click();
+  if (!hosted) {
+    await page.getByLabel('Start hour (local)',{exact:true}).fill('10');
+    await page.getByLabel('Stop before hour (local)',{exact:true}).fill('18');
+    await page.getByLabel('Monthly texts per contact',{exact:true}).fill('2');
+    await page.getByRole('button',{name:'Save sending limits',exact:true}).click();
+    await page.getByText('Effective hours 10:00 to 18:00 · Up to 2 marketing texts per month',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Use operator defaults',exact:true}).click();
+    await page.getByText('Effective hours 9:00 to 20:00 · Up to 4 marketing texts per month',{exact:true}).waitFor();
+  }
   const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Set up business texting', exact: true }) });
   const field = (name: string) => panel.getByLabel(name, { exact: true });
   const button = (name: string) => panel.getByRole('button', { name, exact: true });

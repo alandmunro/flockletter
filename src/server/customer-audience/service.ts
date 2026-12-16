@@ -9,6 +9,7 @@ import type { Actor } from '../service.js';
 import { AppError, requireCondition } from '../errors.js';
 import { customerAudienceCommands, type AudienceSettingsView } from '../../shared/customer-audience.js';
 import { normalizedEmail } from '../../shared/subscriber.js';
+import { reviewProfiles } from '../subscribers/import-review.js';
 import { importRows } from '../subscribers/import-preview.js';
 import { preparationContactLimit } from '../../shared/trial.js';
 import { limits, plans } from '../../shared/contracts.js';
@@ -384,6 +385,7 @@ export class CustomerAudience {
         const mode = this.options.mode;
         requireCondition(mode !== 'off', 503, 'audience_disabled', 'Customer audience setup is disabled.');
         importRows(job);
+        requireCondition(!job.updateRows?.length || job.reviewToken, 422, 'review_required', 'Preview these profile changes first.');
         if (job.confirmWithoutEmail) await this.consentPolicy(sql, job.consentPolicyVersion);
         const id = randomUUID();
         const queued = await sql.query(`INSERT INTO customer_audience_import_jobs
@@ -552,6 +554,8 @@ export class CustomerAudience {
     const input = customerAudienceCommands['audienceOnboarding.import'].schema.parse(raw);
     const consent = input.confirmWithoutEmail ? await this.consentPolicy(sql, input.consentPolicyVersion) : undefined;
     const rows = importRows(input);
+    const updates = new Set(input.updateRows ?? []);
+    requireCondition(!updates.size || input.reviewToken, 422, 'review_required', 'Preview these profile changes first.');
     const addresses = rows.flatMap(row => 'address' in row ? [row.address] : []);
     const current = await workspaceContactEmails(sql, input.brandId);
     const maximum = await this.maximum(sql, actor.workspaceId);
@@ -560,9 +564,22 @@ export class CustomerAudience {
       [emails],
     )).rows;
     const people = new Map((await readPeople(addresses)).map(person => [person.email_normalized, person]));
+    const review = input.reviewToken ? await reviewProfiles(sql,actor,input,rows) : null;
+    const excluded = new Map<string,string>();
+    if (review) {
+      requireCondition(review.token === input.reviewToken,409,'import_stale','Contact details or permissions changed. Preview the file again.');
+      for (const row of updates) requireCondition(review.changes[row-2]?.action === 'update',422,'invalid_update_row','Only select proposed updates.');
+      for (const item of rows) if ('address' in item) {
+        const action = review.changes[item.row-2]!.action;
+        if (action === 'conflict' || action === 'protected') {
+          excluded.set(item.address,action==='conflict'?'phone_conflict':'protected_contact');
+          people.delete(item.address);
+        }
+      }
+    }
     const additions: string[] = [];
     for (const address of addresses) {
-      if (people.has(address)) continue;
+      if (people.has(address) || excluded.has(address)) continue;
       if (!current.has(address) && current.size >= maximum) continue;
       current.add(address);
       additions.push(address);
@@ -577,6 +594,7 @@ export class CustomerAudience {
           [actor.workspaceId, input.brandId, batch]);
         for (const row of inserted.rows) insertedIds.add(row.id);
       }
+      if (review) requireCondition(insertedIds.size === additions.length,409,'import_stale','A contact was added. Preview the file again.');
       // First-party intake can win the unique constraint; lock and recheck its actual state.
       for (const person of await readPeople(additions)) people.set(person.email_normalized, person);
     }
@@ -584,11 +602,15 @@ export class CustomerAudience {
       const profiles = rows.flatMap(row => {
         if (!('address' in row) || !row.profile) return [];
         const id = people.get(row.address)?.id;
-        return id && insertedIds.has(id) ? [{ id, ...row.profile }] : [];
+        if (!id) return [];
+        if (insertedIds.has(id)) return [{ id, ...row.profile }];
+        if (!updates.has(row.row)) return [];
+        const fields = review!.changes[row.row-2]!.fields;
+        return [{id, ...Object.fromEntries(fields.map(field => [field,row.profile![field]]))}];
       });
       if (profiles.length) {
         const json = JSON.stringify(profiles);
-        await sql.query(`UPDATE subscribers s SET first_name=p."firstName",last_name=p."lastName"
+        await sql.query(`UPDATE subscribers s SET first_name=coalesce(p."firstName",s.first_name),last_name=coalesce(p."lastName",s.last_name),updated_at=clock_timestamp()
           FROM jsonb_to_recordset($1::jsonb) p(id uuid,"firstName" text,"lastName" text) WHERE s.id=p.id`, [json]);
         // A phone link is identity data. It creates no consent record and sends nothing.
         await sql.query(`INSERT INTO sms_contacts(workspace_id,id,phone_e164,brand_id)
@@ -604,7 +626,11 @@ export class CustomerAudience {
             (d.value->>'month')::int,(d.value->>'day')::int,(d.value->>'year')::int
           FROM jsonb_to_recordset($1::jsonb) p(id uuid,birthday jsonb,anniversary jsonb)
           CROSS JOIN LATERAL (VALUES ('birthday',p.birthday),('anniversary',p.anniversary)) d(type,value)
-          WHERE d.value IS NOT NULL`, [json, actor.workspaceId, input.brandId]);
+          WHERE d.value IS NOT NULL
+          ON CONFLICT (workspace_id,brand_id,subscriber_id,type) WHERE subscriber_id IS NOT NULL
+          DO UPDATE SET month=EXCLUDED.month,day=EXCLUDED.day,
+            year=coalesce(EXCLUDED.year,CASE WHEN contact_dates.cleared_at IS NULL THEN contact_dates.year END),
+            cleared_at=NULL,updated_at=clock_timestamp()`, [json, actor.workspaceId, input.brandId]);
       }
     }
     let subscribed: Map<string,string> | undefined;
@@ -616,10 +642,13 @@ export class CustomerAudience {
     }
     const outcomes = rows.map(row => {
       if ('issue' in row) return { row: row.row, outcome: row.issue };
+      const skipped = excluded.get(row.address);
+      if (skipped) return {row:row.row,outcome:skipped};
       const person = people.get(row.address);
       if (!person) return { row: row.row, outcome: 'contact_limit' };
       if (insertedIds.has(person.id)) return { row: row.row, outcome: consent ? 'subscribed_added' : 'pending_added', subscriberId: person.id };
-      return { row: row.row, outcome: subscribed?.get(person.id) ?? 'kept_' + person.state, subscriberId: person.id };
+      return { row: row.row, outcome: subscribed?.get(person.id) ?? 'kept_' + person.state, subscriberId: person.id,
+        ...(updates.has(row.row) ? {updatedFields: review!.changes[row.row-2]!.fields} : {}) };
     });
     const id = randomUUID(),
       result = {
