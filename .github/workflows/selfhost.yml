@@ -25,4 +25,8 @@ jobs:
         with:
           node-version: '24'
       - name: Verify the synthetic PostgreSQL restore and opt-out recovery
-        run: node selfhost/restore-drill.mjs
+        run: |
+          # These fixtures use only public, digest-pinned images. Keep runner credentials out.
+          DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/flockletter-docker.XXXXXXXX")"
+          export DOCKER_CONFIG
+          node selfhost/restore-drill.mjs

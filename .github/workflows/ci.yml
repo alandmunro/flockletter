@@ -19,7 +19,11 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: bash scripts/listmonk-capture/run.sh
+      - run: |
+          # These fixtures use only public, digest-pinned images. Keep runner credentials out.
+          DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/flockletter-docker.XXXXXXXX")"
+          export DOCKER_CONFIG
+          bash scripts/listmonk-capture/run.sh
       - name: Exercise private Listmonk restart and two-workspace isolation
         run: |
           FLOCKLETTER_PRIVATE_ENGINE=embedded node scripts/prepare-listmonk.mjs
