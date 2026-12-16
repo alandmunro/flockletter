@@ -1,3 +1,4 @@
+import { screenMessage } from './practice-screen.js';
 import { registrationCodes } from './registration-errors.js';
 import { releaseMockBroadcast } from './mock-broadcast-release.js';
 import { textingReport } from './reports.js';
@@ -62,7 +63,12 @@ export class Texting {
     this.defaults = { ...options.probationPolicy, ...(options.mode === 'mock' && options.onboardingCapture && !options.onboardingStripe ? options.mockRegistrationPolicy : {}) };
     this.registration = new TextingRegistration({ defaults: this.defaults, db, platform: options.platform, seal: options.seal, origin: options.origin,
       onboardingCapture: options.onboardingCapture, ...(options.liveAccount ? { liveAccount: options.liveAccount } : {}), ...(options.now ? { now: options.now } : {}) });
-    this.messaging = new TextingMessaging({ defaults: this.defaults, practiceBilling: options.port instanceof TwilioMockMessaging, db, port: options.port, seal: options.seal, origin: options.origin, ...(options.forward ? { forward: options.forward } : {}), ...(options.canDispatch ? { canDispatch: options.canDispatch } : {}), ...(options.now ? { now: options.now } : {}) });
+    this.messaging = new TextingMessaging({
+      isOwner: options.isOwner,
+      ...(options.port instanceof TwilioMockMessaging ? {
+        practiceLineType: (sql, w, contact) => this.mock?.state.get<string>('line/' + w + '/' + contact, sql) ?? Promise.resolve(null),
+      } : {}),
+      defaults: this.defaults, practiceBilling: options.port instanceof TwilioMockMessaging, db, port: options.port, seal: options.seal, origin: options.origin, ...(options.forward ? { forward: options.forward } : {}), ...(options.canDispatch ? { canDispatch: options.canDispatch } : {}), ...(options.now ? { now: options.now } : {}) });
     if (options.platform instanceof TwilioMockPlatform && options.port instanceof TwilioMockMessaging) this.mock = { state: options.platform.state, platform: options.platform, messaging: options.port };
     if (this.mock) this.practiceBilling = new PracticeTextBilling(db, () => this.now(), options.origin);
     if (this.mock && options.onboardingCapture) this.onboarding = new TextingOnboarding(db, this.registration, options.origin, () => this.now(), options.onboardingStripe, options.readEnrollmentPage, new PracticeEvidence(options.evidenceReviewers ?? [], options.evidenceDirectory));
@@ -112,9 +118,10 @@ export class Texting {
       case 'sms.inbound': { const p = textingCommands['sms.inbound'].schema.parse(raw); return this.db.read(w, async sql => (await sql.query(`SELECT i.id,i.from_e164 AS "from",i.body,i.classification,i.forward_state AS "forwardState",i.received_at AS "receivedAt",c.name AS "contactName"
         FROM sms_inbound i LEFT JOIN sms_contacts c ON c.id=i.contact_id WHERE ($1::uuid IS NULL OR i.received_at<(SELECT received_at FROM sms_inbound WHERE id=$1)) ORDER BY i.received_at DESC LIMIT $2`, [p.cursor ?? null, p.limit])).rows); }
       case 'sms.draft': { const p = textingCommands['sms.draft'].schema.parse(raw); return write(p, sql => this.draft(sql, w, actor, via, p)); }
-      case 'sms.preview': { const p = textingCommands['sms.preview'].schema.parse(raw); return this.db.read(w, async sql => this.snapshot(sql, w, await this.send(sql, actor, p.id), false)); }
-      case 'sms.review': { const p = textingCommands['sms.review'].schema.parse(raw); return this.db.read(w, async sql => this.snapshot(sql, w, await this.send(sql, actor, p.id, p.expectedRevision), true)); }
-      case 'sms.confirm': { const p = textingCommands['sms.confirm'].schema.parse(raw); const result = await write(p, sql => this.confirm(sql, w, actor, via, p)); await this.wake(w); return result; }
+      case 'sms.preview': { const p = textingCommands['sms.preview'].schema.parse(raw); return this.db.read(w, async sql => this.snapshot(sql, w, await this.send(sql, actor, p.id), false, actor)); }
+      case 'sms.review': { const p = textingCommands['sms.review'].schema.parse(raw); return this.db.read(w, async sql => this.snapshot(sql, w, await this.send(sql, actor, p.id, p.expectedRevision), true, actor)); }
+      case 'sms.confirm': { const p = textingCommands['sms.confirm'].schema.parse(raw); const result = await write(p, sql => this.confirm(sql, w, actor, via, p));
+        return this.finishSendRequest(w, result); }
       case 'sms.pause': case 'sms.resume': case 'sms.cancel': { const p = textingCommands['sms.pause'].schema.parse(raw); const result = await write(p, sql => this.control(sql, w, actor, via, name, p.id)); await this.wake(w); return result; }
       case 'sms.sendStatus': { const p = textingCommands['sms.sendStatus'].schema.parse(raw); return this.db.read(w, async sql => {
         const send = await this.send(sql, actor, p.id);
@@ -123,7 +130,8 @@ export class Texting {
       }); }
       case 'sms.verifyPhone': { const p = textingCommands['sms.verifyPhone'].schema.parse(raw); const result = await write(p, sql => this.verifyPhone(sql, w, actor, via, p.phone)); await this.wake(w); return result; }
       case 'sms.confirmPhone': { const p = textingCommands['sms.confirmPhone'].schema.parse(raw); return write(p, sql => this.confirmPhone(sql, w, actor, via, p.code)); }
-      case 'sms.testSend': { const p = textingCommands['sms.testSend'].schema.parse(raw); const result = await write(p, sql => this.testSend(sql, w, actor, via, p.id, p.expectedRevision)); await this.wake(w); return result; }
+      case 'sms.testSend': { const p = textingCommands['sms.testSend'].schema.parse(raw); const result = await write(p, sql => this.testSend(sql, w, actor, via, p.id, p.expectedRevision));
+        return this.finishSendRequest(w, result); }
     }
   }
   private async profile(sql: Sql) {
@@ -307,7 +315,7 @@ export class Texting {
       WHERE s.company_id=$1 AND s.state='opted_in' AND c.textable ORDER BY c.id`, [companyId])).rows;
   }
   /** The exact confirmation shown before anything sends (FL-SMS-008/009/012, PAC-3). */
-  private async snapshot(sql: Sql, w: string, send: SendRow, forConfirm: boolean) {
+  private async snapshot(sql: Sql, w: string, send: SendRow, forConfirm: boolean, actor: Actor) {
     const {settings} = await sendingPolicy(sql, w, this.defaults);
     const profile = await this.profile(sql);
     const business = await businessName(sql, send.company_id);
@@ -315,13 +323,20 @@ export class Texting {
     const placeholder = `${this.options.linkOrigin}/${profile?.short_name ?? 'xxx'}/XXXXXXX`;
     const template = links.reduce((text, link) => text.split(link).join(placeholder), send.body);
     const people = await this.recipients(sql, send.company_id);
+    const ownerThreshold = settings.mock_owner_review_threshold ?? 0;
+    const ownerRequired = people.length > ownerThreshold;
+    const blocked = new Set(this.mock ? screenMessage(composeBroadcast(send.body, business, { name: null })) : []);
     let gsm7 = 0, ucs2 = 0, segments = 0, tooLong = 0;
     const perRecipient = people.map(person => {
       const encoded = encodeText(composeBroadcast(template, business, person));
       if (encoded.encoding === 'gsm7') gsm7++; else ucs2++;
       if (encoded.segments > maxSegments) tooLong++;
       segments += encoded.segments;
-      return [person.id, encoded.segments] as const;
+      if (!this.mock) return [person.id, encoded.segments] as const;
+      // Check original destinations as well as the shortened preview and actual merge values.
+      for (const rule of screenMessage(encoded.text)) blocked.add(rule);
+      if (links.length) for (const rule of screenMessage(composeBroadcast(send.body, business, person))) blocked.add(rule);
+      return [person.id, encoded.segments, requestHash([person.phone_e164, encoded.text])] as const;
     });
     const sample = encodeText(composeBroadcast(template, business, { name: people[0]?.name ?? null }));
     const period = this.now().toISOString().slice(0, 8) + '01';
@@ -333,8 +348,11 @@ export class Texting {
     settings.carrier_daily_limit = limits.daily;
     const allowance = limits.allowance ?? null, daily = settings.carrier_daily_limit ?? null;
     const remaining = allowance === null ? null : Math.max(0, allowance - usage.used - usage.reserved - usage.queued);
-    const digest = createHash('sha256').update(JSON.stringify({ send: send.id, revision: send.revision, body: send.body, limits:policyBounds(settings), recipients: perRecipient })).digest('hex');
+    const practiceReview = this.mock ? { ownerThreshold, ownerRequired, blockedCategories: [...blocked].sort() } : undefined;
+    const digest = createHash('sha256').update(JSON.stringify({ practiceReview, send: send.id, revision: send.revision, body: send.body, limits:policyBounds(settings), recipients: perRecipient })).digest('hex');
     const gaps: string[] = limits.hold ? [limits.hold] : [];
+    if (blocked.size) gaps.push('restricted_content');
+    if (practiceReview?.ownerRequired && (actor.kind !== 'session' || !actor.owner)) gaps.push('owner_required');
     if (problems.length) gaps.push('link_not_allowed');
     if (links.length && !profile?.short_name) gaps.push('short_name_required');
     if (tooLong) gaps.push('text_too_long');
@@ -346,13 +364,19 @@ export class Texting {
     return { id: send.id, revision: send.revision, effectiveLimits:policyBounds(settings), preview: sample.text, encoding: sample.encoding, perSegment: sample.perSegment,
       recipients: people.length, segments, gsm7Recipients: gsm7, ucs2Recipients: ucs2, allowance: { total: allowance, remaining, afterSend: remaining === null ? null : remaining - segments },
       daysNeeded: daily ? Math.max(1, Math.ceil(people.length / daily)) : null, links: links.map(link => ({ link, allowed: !problems.includes(link) })), gaps,
-      ...(forConfirm ? { digest } : {}) };
+      ...(practiceReview ? { practiceReview } : {}), ...(forConfirm ? { digest } : {}) };
   }
   private async confirm(sql: Sql, w: string, actor: Actor, via: Interface, p: { id: string; expectedRevision: number; digest: string; scheduledAt?: string }) {
     const send = await this.send(sql, actor, p.id, p.expectedRevision);
     requireCondition(send.state === 'draft' && send.kind === 'broadcast', 409, 'send_not_draft', 'This text was already confirmed.');
-    const snap = await this.snapshot(sql, w, send, true);
+    const snap = await this.snapshot(sql, w, send, true, actor);
     requireCondition(snap.digest === p.digest, 409, 'review_changed', 'Recipients, limits or the text changed since review. Review it again.');
+    if (snap.practiceReview?.ownerRequired) {
+      requireCondition(actor.kind === 'session' && actor.owner && await this.options.isOwner(actor.userId, w),
+        403, 'owner_required', 'A current workspace owner must confirm this practice broadcast.');
+    }
+    if (snap.practiceReview?.blockedCategories.length)
+      return this.blockPracticeSend(sql, w, actor, via, send.id, snap.practiceReview.blockedCategories);
     requireCondition(!snap.gaps.length, 409, 'send_not_ready', 'This text cannot be sent yet: ' + snap.gaps.join(', ') + '.', );
     const allSettings = await readSettings(sql, w, this.defaults);
     const settings = requireSettings(allSettings, ['link_life_days']); // snapshot() already validated all effective sending limits under this lock.
@@ -372,7 +396,8 @@ export class Texting {
     for (const person of await this.recipients(sql, send.company_id))
       await queueText(sql, w, { sendId: send.id, companyId: send.company_id, contactId: person.id, purpose: 'broadcast', to: person.phone_e164, body: composeBroadcast(body, business, person), ...(scheduledAt ? { dueAt: scheduledAt } : {}) });
     await assignCanary(sql, send.company_id, send.id, allSettings, w);
-    const confirmation = { recipients: snap.recipients, segments: snap.segments, allowance: snap.allowance, daysNeeded: snap.daysNeeded, digest: snap.digest };
+    const confirmation = { recipients: snap.recipients, segments: snap.segments, allowance: snap.allowance, daysNeeded: snap.daysNeeded, digest: snap.digest,
+      ...(snap.practiceReview ? { practiceReview: snap.practiceReview } : {}) };
     await sql.query(`UPDATE sms_sends SET state=$2,scheduled_at=$3,confirmation=$4,confirmed_by=$5,confirmed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,
       [send.id, scheduledAt ? 'scheduled' : 'confirmed', scheduledAt, JSON.stringify(confirmation), actor.actorId]);
     await audit(sql, w, actor.actorId, via, 'send.confirm', send.id, { state: 'draft' }, { state: scheduledAt ? 'scheduled' : 'confirmed', ...confirmation });
@@ -421,6 +446,17 @@ export class Texting {
     await audit(sql, w, actor.actorId, via, 'member_phone.confirmed', actor.userId, null, { verified: true });
     return { verified: true };
   }
+  private async finishSendRequest(w: string, result: { blocked: string[] } | { id: string }) {
+    if ('blocked' in result) requireCondition(false, 409, 'restricted_content',
+      'Practice screening blocked this text. Check these categories: ' + result.blocked.join(', ') + '.');
+    await this.wake(w);
+    return result;
+  }
+  // Return the refusal through once() so its minimal audit survives and a retry cannot duplicate it.
+  private async blockPracticeSend(sql: Sql, w: string, actor: Actor, via: Interface, id: string, blocked: string[]) {
+    await audit(sql, w, actor.actorId, via, 'send.screen_blocked', id, null, { blocked });
+    return { blocked };
+  }
   private async testSend(sql: Sql, w: string, actor: Actor, via: Interface, id: string, expectedRevision: number) {
     const settings = requireSettings(await readSettings(sql, w, this.defaults), ['test_texts_per_day']);
     const send = await this.send(sql, actor, id, expectedRevision);
@@ -431,12 +467,15 @@ export class Texting {
     const today = this.now().toISOString().slice(0, 10);
     const used = (await sql.query<{ n: number }>(`SELECT count(*)::int n FROM sms_sends WHERE kind='test' AND test_day=$1`, [today])).rows[0]!.n;
     requireCondition(used < settings.test_texts_per_day, 429, 'test_limit', `The daily limit of ${settings.test_texts_per_day} test texts is used. Try again tomorrow.`);
+    const business = await businessName(sql, send.company_id);
+    const body = '[Test] ' + composeBroadcast(send.body, business, { name: null });
+    const blocked = this.mock ? screenMessage(body) : [];
+    if (blocked.length) return this.blockPracticeSend(sql, w, actor, via, id, blocked);
     const testId = randomUUID();
     // The unique (day, slot) index stops two concurrent tests from sharing the last slot (D-047 pattern).
     await sql.query(`INSERT INTO sms_sends(workspace_id,id,company_id,kind,body,state,created_by,test_day,test_slot,confirmed_by,confirmed_at) VALUES($1,$2,$3,'test',$4,'running',$5,$6,$7,$5,clock_timestamp())`,
       [w, testId, send.company_id, send.body, actor.actorId, today, used + 1]);
-    const business = await businessName(sql, send.company_id);
-    await queueText(sql, w, { sendId: testId, companyId: send.company_id, contactId: null, purpose: 'test', to: phone.phone_e164, body: '[Test] ' + composeBroadcast(send.body, business, { name: null }) });
+    await queueText(sql, w, { sendId: testId, companyId: send.company_id, contactId: null, purpose: 'test', to: phone.phone_e164, body });
     await audit(sql, w, actor.actorId, via, 'send.test', testId, null, { draft: send.id, revision: send.revision });
     return { id: testId, remainingToday: settings.test_texts_per_day - used - 1 };
   }
@@ -872,6 +911,13 @@ export class Texting {
         requireCondition(this.mock, 409, 'mock_only', 'Mock actions run only with the mock Twilio client.');
         const p = textingPlatformCommands['platform.textingMock'].schema.parse(raw);
         const a = p.action;
+        if (a.kind === 'line_type') return write(p.workspaceId, async sql => {
+          requireCondition((await sql.query('SELECT 1 FROM sms_contacts WHERE id=$1', [a.contactId])).rowCount,
+            404, 'not_found', 'Choose a practice contact in this workspace.');
+          await this.mock!.state.put('line/' + p.workspaceId + '/' + a.contactId, a.lineType, sql);
+          await audit(sql, p.workspaceId, actor, operator.via, 'mock.line_type', a.contactId, null, { lineType: a.lineType });
+          return { lineType: a.lineType };
+        });
         if (a.kind === 'registration_scenario') return write(p.workspaceId, sql => this.registration.armMockScenario(sql,p.workspaceId,
           a.registrationId,a.scenario,actor,operator.via,a.reason));
         if (a.kind === 'release_held_broadcast') {

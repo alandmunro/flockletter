@@ -16,7 +16,7 @@ const oneSeatTeam = { members: async () => ({ total: 1, members: [] }) } as unkn
 import type { CustomerWorkflows } from '../src/server/customer-runtime.js';
 import { CustomerAudience } from '../src/server/customer-audience/service.js';
 import type { AudienceSettingsView } from '../src/shared/customer-audience.js';
-import { TextingMessaging } from '../src/server/texting/messaging.js';
+import { TextingMessaging, queueText } from '../src/server/texting/messaging.js';
 import { Texting, type OperatorActor } from '../src/server/texting/service.js';
 import { TextingRegistration, signupPage } from '../src/server/texting/registration.js';
 import express from 'express';
@@ -498,6 +498,9 @@ describe('FL-AT-044 sending', () => {
     const code = (await rows<{ rendered_body: string }>(w, `SELECT rendered_body FROM sms_messages WHERE purpose='verification'`))[0]!.rendered_body.match(/\d{6}/)![0];
     expect(await run('sms.confirmPhone', { operationKey: key(), code: code === '000000' ? '111111' : '000000' })).toEqual({ verified: false });
     expect(await run('sms.confirmPhone', { operationKey: key(), code })).toEqual({ verified: true });
+    const restricted = await run('sms.draft', { operationKey: key(), companyId: company[w], body: 'Free beer tonight' });
+    await expect(run('sms.testSend', { operationKey: key(), id: restricted.id, expectedRevision: 1 }))
+      .rejects.toMatchObject({ code: 'restricted_content' });
     await run('sms.testSend', { operationKey: key(), id: draft.id, expectedRevision: 1 });
     await run('sms.testSend', { operationKey: key(), id: draft.id, expectedRevision: 1 });
     await expect(run('sms.testSend', { operationKey: key(), id: draft.id, expectedRevision: 1 })).rejects.toMatchObject({ code: 'test_limit' });
@@ -535,6 +538,112 @@ describe('FL-AT-044 sending', () => {
     expect(review.gsm7Recipients).toBe(review.recipients - 1);
     expect(review.segments).toBeGreaterThan(review.recipients); // the ucs2 recipient needs more segments
     await run('sms.cancel', { operationKey: key(), id: draft.id });
+  });
+  it('checks mock line type on confirmation without granting consent or clearing suppression', async () => {
+    const phone = '+12125550412';
+    const { contactId } = await run('sms.addContact', { operationKey: key(), companyId: company[w], phone });
+    const action = { kind: 'line_type', contactId, lineType: 'landline' };
+    await expect(op('platform.textingMock', { workspaceId: B.workspaceId, action })).rejects.toMatchObject({ code: 'not_found' });
+    await op('platform.textingMock', { workspaceId: w, action });
+    const contact = async () => (await rows(w, `SELECT c.textable,c.not_textable_reason,s.state FROM sms_contacts c
+      JOIN sms_consents s ON s.contact_id=c.id WHERE c.id=$1`, [contactId]))[0];
+    expect(await contact()).toMatchObject({ textable: true, state: 'none' });
+    await db.tenant(w, sql => sql.query("UPDATE sms_consents SET state='pending_confirmation' WHERE contact_id=$1", [contactId]));
+    const reply = (body: string) => op('platform.textingMock', { workspaceId: w, action: { kind: 'inbound', from: phone, to: number[w], body } });
+    await reply('YES');
+    const expected = { textable: false, not_textable_reason: 'landline', state: 'opted_in' };
+    expect(await contact()).toEqual(expected);
+    await reply('STOP');
+    await op('platform.textingMock', { workspaceId: w, action: { ...action, lineType: 'mobile' } });
+    await reply('START');
+    expect(await contact()).toEqual(expected);
+  });
+  it('counts distinct temporary failures, resets after delivery and stops at the workspace limit', async () => {
+    const phone = '+12125550413';
+    const contactId = await optIn(w, phone);
+    await setting('consecutive_failure_limit', 2, w);
+    const callback = (status: string) => db.tenant(w, async sql => {
+      const id = await queueText(sql, w, { companyId: company[w]!, contactId, purpose: 'broadcast', to: phone, body: 'Update' });
+      const params = { MessageStatus: status, MessageSid: 'SM' + key().replaceAll('-', '') };
+      await sql.query("UPDATE sms_messages SET state='accepted',provider_sid=$2 WHERE id=$1", [id, params.MessageSid]);
+      await texting.messaging.statusCallback(sql, w, id, params);
+      await texting.messaging.statusCallback(sql, w, id, params);
+      return (await sql.query('SELECT textable,consecutive_temp_failures AS n,not_textable_reason AS reason FROM sms_contacts WHERE id=$1', [contactId])).rows[0];
+    });
+    expect(await callback('undelivered')).toMatchObject({ textable: true, n: 1 });
+    expect(await callback('delivered')).toMatchObject({ textable: true, n: 0 });
+    expect(await callback('undelivered')).toMatchObject({ textable: true, n: 1 });
+    expect(await callback('undelivered')).toEqual({ textable: false, n: 2, reason: 'repeated_failures' });
+    await setting('consecutive_failure_limit', null, w);
+  });
+  it('binds equal-length merge edits and blocks a single restricted recipient for the whole practice send', async () => {
+    const { id } = await run('sms.draft', { operationKey: key(), companyId: company[w], body: 'Hello {{name|friend}}' });
+    const review = () => run('sms.review', { id, expectedRevision: 1 });
+    const rename = (name: string) => db.tenant(w, sql => sql.query("UPDATE sms_contacts SET name=$1 WHERE phone_e164='+12125550411'", [name]));
+    await rename('Mara');
+    const first = await review();
+    expect(first.practiceReview).toEqual({ ownerThreshold: 500, ownerRequired: false, blockedCategories: [] });
+    await rename('Sara');
+    await expect(run('sms.confirm', { operationKey: key(), id, expectedRevision: 1, digest: first.digest })).rejects.toMatchObject({ code: 'review_changed' });
+    await rename('Wine');
+    const blocked = await review();
+    expect(blocked.gaps).toContain('restricted_content');
+    expect(blocked.practiceReview).toMatchObject({ blockedCategories: ['alcohol'] });
+    const request = { operationKey: key(), id, expectedRevision: 1, digest: blocked.digest };
+    for (let i = 0; i < 2; i++)
+      await expect(run('sms.confirm', request)).rejects.toMatchObject({ code: 'restricted_content' });
+    expect(await rows(w, "SELECT new_value FROM sms_audit WHERE action='send.screen_blocked' AND target=$1", [id]))
+      .toEqual([{ new_value: { blocked: ['alcohol'] } }]);
+    expect(await rows(w, 'SELECT id FROM sms_messages WHERE send_id=$1', [id])).toHaveLength(0);
+    await rename('Zoë');
+  });
+  it('rechecks practice ownership at confirmation and dispatch, including stricter and relaxed overrides', async () => {
+    const member = { ...A, userId: 'user_member', actorId: 'user:user_member', owner: false,
+      ...await db.tenant(w, sql => memberPermissions(sql, w, 'user_member', oneSeatTeam)) };
+    const draft = () => run<{ id: string }>('sms.draft', { operationKey: key(), companyId: company[w], body: 'Practice update' });
+    const review = (id: string) => run<{ digest: string; recipients: number; gaps: string[] }>('sms.review', { id, expectedRevision: 1 }, member);
+    const confirm = (id: string, digest: string, actor: Actor) => run('sms.confirm', { operationKey: key(), id, digest, expectedRevision: 1,
+      scheduledAt: new Date(clock + 60000).toISOString() }, actor);
+    const limit = (n: number | null) => setting('mock_owner_review_threshold', n, w);
+    const { id } = await draft();
+    const initial = await review(id);
+    expect(initial.recipients).toBeGreaterThan(1);
+    await limit(initial.recipients);
+    await expect(confirm(id, initial.digest, member)).rejects.toMatchObject({ code: 'review_changed' });
+    const exact = await review(id);
+    expect(exact.gaps).toEqual([]);
+    await confirm(id, exact.digest, member);
+    await limit(initial.recipients - 1);
+    advance(61000);
+    await texting.messaging.tick(w);
+    const check = async (send: string) => expect(await rows(w, 'SELECT state,reason,provider_sid FROM sms_messages WHERE send_id=$1', [send]))
+      .toEqual(Array(initial.recipients).fill({ state: 'skipped', reason: 'owner_required', provider_sid: null }));
+    await check(id);
+    const second = (await draft()).id;
+    const large = await review(second);
+    expect(large.gaps).toContain('owner_required');
+    for (const actor of [member, { ...member, owner: true }, { ...A, scopes: member.scopes, kind: 'connection' as const, actorId: 'connection:' + key() }])
+      await expect(confirm(second, large.digest, actor)).rejects.toMatchObject({ code: 'owner_required' });
+    await confirm(second, large.digest, A);
+    await limit(null);
+    advance(61000);
+    await new TextingMessaging({ ...texting.messaging.options, isOwner: async () => { throw new Error('offline'); } }).tick(w);
+    expect((await rows(w, 'SELECT DISTINCT reason FROM sms_messages WHERE send_id=$1', [second]))).toEqual([{ reason: 'send_authority_unavailable' }]);
+    advance(301000);
+    await new TextingMessaging({ ...texting.messaging.options, isOwner: async () => false }).tick(w);
+    await check(second);
+  });
+  it('screens queued practice text again before reserving segments', async () => {
+    const { id } = await run('sms.draft', { operationKey: key(), companyId: company[w], body: 'Member update' });
+    const { digest } = await run('sms.review', { id, expectedRevision: 1 });
+    await run('sms.confirm', { operationKey: key(), id, expectedRevision: 1, digest });
+    const usage = () => rows(w, 'SELECT segments_reserved,segments_used FROM sms_usage ORDER BY period_month');
+    const before = await usage();
+    await db.tenant(w, sql => sql.query("UPDATE sms_messages SET rendered_body='payday loan' WHERE send_id=$1", [id]));
+    await texting.messaging.tick(w);
+    expect(await rows(w, 'SELECT DISTINCT state,reason,provider_sid FROM sms_messages WHERE send_id=$1', [id]))
+      .toEqual([{ state: 'skipped', reason: 'restricted_content', provider_sid: null }]);
+    expect(await usage()).toEqual(before);
   });
   it('waits for quiet hours in each recipient\u2019s zone, and applies daily and frequency limits with an estimate', async () => {
     await optIn(w, '+13105550421', 'Pia'); // Los Angeles
