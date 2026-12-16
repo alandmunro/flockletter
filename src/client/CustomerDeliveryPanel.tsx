@@ -1,3 +1,4 @@
+import {ReviewInsights} from './ReviewInsights.js';
 import {SenderDomain} from './SenderDomain.js';
 import {SenderSetupPanel} from './SenderSetupPanel.js';
 import {SendingTrustNotice} from './SendingTrustNotice.js';
@@ -171,6 +172,17 @@ function DeliveryBrand({api,brand}:{api:Api;brand:Brand}) {
       <p>{item.selected} selected · {item.accepted} accepted · {item.delivered} {item.mode==='capture'?'captured delivery outcomes':'delivered'} · {item.uncertain} uncertain · {item.rejected} rejected · {item.skipped+item.excluded} excluded</p>
       <p className="help">{item.pending+item.preparing+item.submitting} processing · {item.hardBounced} hard bounces · {item.complained} complaints</p>
       {item.reason&&<p className="notice">{item.state==='paused'?'Paused: ':'Action needed: '}{item.reason.replaceAll('_',' ')}. {item.state==='paused'?'The reviewed recipients and reserved allowance are held. Resume when the cause is resolved.':'Preserve uncertain outcomes for reconciliation. A blocked review needs a fresh review after its cause is fixed.'}</p>}
+      {item.insights&&item.state==='reviewed'&&<section aria-label="Delivery review insights">
+        <ReviewInsights insights={item.insights}/>
+        {item.insights.details?.length ? <details className="review-diff">
+          <summary>Compare with the previous review</summary>
+          <dl>{item.insights.details.map(change=><div key={change.label}>
+            <dt>{change.label}</dt><dd><span>Previous</span> {change.previous}</dd><dd><span>Current</span> {change.current}</dd>
+          </div>)}</dl>
+          <p className="help">Link numbers follow message order. Only hostnames are shown. Scheduled times are UTC.</p>
+        </details>:null}
+        <p className="help">Snapshot at review time. Counts include scheduled campaigns and planned greetings. Actual timing and eligibility can change. Nothing is rescheduled automatically.</p>
+      </section>}
       <div className="actions">
         {item.state==='reviewed'&&item.purpose!=='test'&&<button className="btn" disabled={!!busy||status?.scope==='tests'} onClick={()=>void mutate('delivery.approve',{brandId:brand.id,id:item.id},'approve:'+item.id)}>{item.mode==='capture'?'Approve captured delivery':'Approve customer delivery'}</button>}
         {['queued','paused','cancelled','blocked'].includes(item.state)&&<button className="btn secondary" disabled={!!busy} onClick={()=>void mutate('delivery.process',{brandId:brand.id,id:item.id},'process:'+item.id)}>Process or reconcile</button>}

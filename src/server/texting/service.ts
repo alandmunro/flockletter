@@ -19,7 +19,7 @@ import { safeLink } from '../content.js';
 import { blockedCharacters, composeBroadcast, formatBroadcast, encodeText, findLinks, isTextingSetting, maxSegments, plainText, smsConsentPolicyVersion, smsConsentWording, pastClientConsentWording, confirmationText,
   textingCommands, textingSettingKeys, textingSettingValue, textingSettings, normalizeUsPhone, type ConsentState, type TextingCommand, type TextingSettingKey } from '../../shared/texting.js';
 import { textingPlatformCommands, type TextingPlatformCommand } from '../../shared/texting-platform.js';
-import { audit, once, readSettings, requestHash, requireSettings, sendingSettings, validZone, type Interface } from './storage.js';
+import { audit, once, policyBounds, sendingPolicy, readSettings, requestHash, requireSettings, sendingSettings, validZone, type Interface } from './storage.js';
 import { TextingRegistration, type RegistrationRow, type StepRow } from './registration.js';
 import { TextingMessaging, businessName, queueText, sendingNumber, setConsent, type Forward, type DispatchAuthority } from './messaging.js';
 import { CredentialSeal, verifyTwilioSignature, type AccountCredentials, type TwilioMessagingPort, type TwilioPlatformPort } from './twilio.js';
@@ -127,10 +127,10 @@ export class Texting {
     }
   }
   private async profile(sql: Sql) {
-    return (await sql.query<{ short_name: string | null; short_name_changed_at: Date | null; notification_email: string | null; time_zone: string; phone_field: boolean; birthday_field: boolean; anniversary_field: boolean; anniversary_label: string; name_field: boolean; phone_only_signup: boolean; revision: number }>('SELECT * FROM sms_workspace_profile')).rows[0] ?? null;
+    return (await sql.query<{ owner_limits: import('../../shared/texting.js').OwnerTextLimits|null; short_name: string | null; short_name_changed_at: Date | null; notification_email: string | null; time_zone: string; phone_field: boolean; birthday_field: boolean; anniversary_field: boolean; anniversary_label: string; name_field: boolean; phone_only_signup: boolean; revision: number }>('SELECT * FROM sms_workspace_profile')).rows[0] ?? null;
   }
   private async status(sql: Sql, w: string, actor: Actor) {
-    const settings = await readSettings(sql, w, this.defaults);
+    const {settings,bounds,conflict} = await sendingPolicy(sql, w, this.defaults);
     const profile = actor.kind === 'session' && actor.owner ? await this.profile(sql) : null;
     const companies = (await sql.query<{ id: string; name: string; carrier_brand_id: string | null; registration: string | null; registration_state: string | null; e164: string | null; number_state: string | null; probation_state: string | null; enrolled: boolean }>(`
       SELECT c.id,c.name,b.id carrier_brand_id,r.id registration,r.state registration_state,n.e164,n.state number_state,
@@ -166,16 +166,28 @@ export class Texting {
       JOIN sms_carrier_brands b ON b.id=r.carrier_brand_id WHERE s.state='uncertain'
       AND flockletter_customer_jobs.texting_setting($1,'reconcile_settle_minutes') IS NULL
       AND (NOT b.profile ? 'onboarding' OR $2::int IS NULL) LIMIT 1`, [w,this.defaults.reconcile_settle_minutes ?? null])).rowCount) missing.push('reconcile_settle_minutes');
-    return { mode: this.options.mode, onboardingAvailable: !!this.onboarding, practicePlan: plan, profile: profile ? { shortName: profile.short_name, notificationEmail: profile.notification_email, timeZone: profile.time_zone,
+    return { mode: this.options.mode,
+      ...(this.mock && actor.kind==='session' && actor.owner ? {sendingLimits:{bounds,owner:profile?.owner_limits??null,effective:policyBounds(settings),conflict}}:{}),
+      onboardingAvailable: !!this.onboarding, practicePlan: plan, profile: profile ? { shortName: profile.short_name, notificationEmail: profile.notification_email, timeZone: profile.time_zone,
         phoneField: profile.phone_field, birthdayField: profile.birthday_field, anniversaryField: profile.anniversary_field, anniversaryLabel: profile.anniversary_label, nameField: profile.name_field, phoneOnlySignup: profile.phone_only_signup, revision: profile.revision } : null,
       companies: sendingCompanies,
       usage: { month: this.now().toISOString().slice(0, 7), used: usage?.segments_used ?? 0, reserved: usage?.segments_reserved ?? 0, allowance: limits.allowance ?? null },
       settingsNeeded: missing };
   }
-  private async configure(sql: Sql, w: string, actor: Actor, via: Interface, p: { expectedRevision: number; shortName?: string; notificationEmail?: string | null; timeZone?: string; phoneField?: boolean; birthdayField?: boolean; anniversaryField?: boolean; anniversaryLabel?: string; nameField?: boolean; phoneOnlySignup?: boolean }) {
+  private async configure(sql: Sql, w: string, actor: Actor, via: Interface, p: { ownerLimits?: import('../../shared/texting.js').OwnerTextLimits|null; expectedRevision: number; shortName?: string; notificationEmail?: string | null; timeZone?: string; phoneField?: boolean; birthdayField?: boolean; anniversaryField?: boolean; anniversaryLabel?: string; nameField?: boolean; phoneOnlySignup?: boolean }) {
     let profile = await this.profile(sql);
     if (!profile) { await sql.query('INSERT INTO sms_workspace_profile(workspace_id) VALUES($1)', [w]); profile = (await this.profile(sql))!; }
     requireCondition(profile.revision === p.expectedRevision, 409, 'revision_conflict', 'These settings changed. Reload and try again.');
+    if (p.ownerLimits !== undefined) {
+      requireCondition(this.mock && actor.kind==='session' && actor.owner,403,'mock_owner_required','Use a practice workspace owner session.');
+      if(p.ownerLimits) {
+        const bounds=policyBounds(await readSettings(sql,w,this.defaults));
+        requireCondition(bounds && p.ownerLimits.start>=bounds.start && p.ownerLimits.end<=bounds.end && p.ownerLimits.monthly<=bounds.monthly,
+          422,'texting_limit_widened','Choose hours and monthly frequency within the current operator limits.');
+      }
+      await sql.query('UPDATE sms_workspace_profile SET owner_limits=$2 WHERE workspace_id=$1',[w,p.ownerLimits===null?null:JSON.stringify(p.ownerLimits)]);
+      await audit(sql,w,actor.actorId,via,'texting.owner_limits',null,profile.owner_limits,p.ownerLimits);
+    }
     if (p.timeZone !== undefined) requireCondition(validZone(p.timeZone) && /^America\/|^Pacific\/Honolulu$/.test(p.timeZone), 422, 'invalid_time_zone', 'Choose a US time zone.');
     if (p.shortName !== undefined && p.shortName !== profile.short_name) {
       const settings = requireSettings(await readSettings(sql, w, this.defaults), ['short_name_change_days', 'short_name_hold_days']);
@@ -296,7 +308,7 @@ export class Texting {
   }
   /** The exact confirmation shown before anything sends (FL-SMS-008/009/012, PAC-3). */
   private async snapshot(sql: Sql, w: string, send: SendRow, forConfirm: boolean) {
-    const settings = await readSettings(sql, w, this.defaults);
+    const {settings} = await sendingPolicy(sql, w, this.defaults);
     const profile = await this.profile(sql);
     const business = await businessName(sql, send.company_id);
     const { links, problems } = await this.linkProblems(sql, send.company_id, send.body);
@@ -321,7 +333,7 @@ export class Texting {
     settings.carrier_daily_limit = limits.daily;
     const allowance = limits.allowance ?? null, daily = settings.carrier_daily_limit ?? null;
     const remaining = allowance === null ? null : Math.max(0, allowance - usage.used - usage.reserved - usage.queued);
-    const digest = createHash('sha256').update(JSON.stringify({ send: send.id, revision: send.revision, body: send.body, recipients: perRecipient })).digest('hex');
+    const digest = createHash('sha256').update(JSON.stringify({ send: send.id, revision: send.revision, body: send.body, limits:policyBounds(settings), recipients: perRecipient })).digest('hex');
     const gaps: string[] = limits.hold ? [limits.hold] : [];
     if (problems.length) gaps.push('link_not_allowed');
     if (links.length && !profile?.short_name) gaps.push('short_name_required');
@@ -331,7 +343,7 @@ export class Texting {
     try { requireSettings(settings, sendingSettings); } catch { gaps.push('texting_setting_required'); }
     if (send.kind === 'broadcast') gaps.push(...await probationGaps(sql, send.company_id, formatBroadcast(send.body, business), settings));
     if (remaining !== null && segments > remaining) gaps.push('allowance_insufficient');
-    return { id: send.id, revision: send.revision, preview: sample.text, encoding: sample.encoding, perSegment: sample.perSegment,
+    return { id: send.id, revision: send.revision, effectiveLimits:policyBounds(settings), preview: sample.text, encoding: sample.encoding, perSegment: sample.perSegment,
       recipients: people.length, segments, gsm7Recipients: gsm7, ucs2Recipients: ucs2, allowance: { total: allowance, remaining, afterSend: remaining === null ? null : remaining - segments },
       daysNeeded: daily ? Math.max(1, Math.ceil(people.length / daily)) : null, links: links.map(link => ({ link, allowed: !problems.includes(link) })), gaps,
       ...(forConfirm ? { digest } : {}) };
@@ -340,7 +352,7 @@ export class Texting {
     const send = await this.send(sql, actor, p.id, p.expectedRevision);
     requireCondition(send.state === 'draft' && send.kind === 'broadcast', 409, 'send_not_draft', 'This text was already confirmed.');
     const snap = await this.snapshot(sql, w, send, true);
-    requireCondition(snap.digest === p.digest, 409, 'review_changed', 'Recipients or the text changed since review. Review it again.');
+    requireCondition(snap.digest === p.digest, 409, 'review_changed', 'Recipients, limits or the text changed since review. Review it again.');
     requireCondition(!snap.gaps.length, 409, 'send_not_ready', 'This text cannot be sent yet: ' + snap.gaps.join(', ') + '.', );
     const allSettings = await readSettings(sql, w, this.defaults);
     const settings = requireSettings(allSettings, ['link_life_days']); // snapshot() already validated all effective sending limits under this lock.

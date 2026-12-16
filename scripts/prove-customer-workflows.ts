@@ -241,6 +241,50 @@ async function phaseOne(page: Page, db: Database, brand: string) {
 
 // A fresh application session keeps this long automated journey inside the normal
 // request allowance while the same real database proves saved state survives it.
+async function phaseRepeatImport(page:Page,db:Database,brand:string) {
+  await navigate(page,'Audience');
+  const audience=page.locator('.audience-onboarding');
+  await audience.locator('summary').filter({hasText:'2. Import contacts'}).click();
+  const fileInput=audience.getByLabel('CSV with a header row',{exact:true});
+  const repeat={name:'repeat.csv',mimeType:'text/csv',buffer:Buffer.from('Email,First\nnew@trail.example.com,Jay\n'+suppressed+',Blocked\n')};
+  await fileInput.setInputFiles(repeat);
+  await audience.getByText('Map optional contact details',{exact:true}).click();
+  await audience.getByLabel('First name',{exact:true}).selectOption('1');
+  await button(page,'Save column mapping').click();
+  await audience.getByText('Mapping saved for this brand on this browser.').waitFor();
+  await fileInput.setInputFiles({name:'reordered.csv',mimeType:'text/csv',buffer:Buffer.from('First,Email\nJay,new@trail.example.com\n')});
+  await audience.getByRole('combobox',{name:'Email column',exact:true}).locator('option').filter({hasText:'2. Email'}).waitFor({state:'attached'});
+  assert.equal(await audience.getByLabel('First name',{exact:true}).inputValue(),'');
+  await fileInput.setInputFiles(repeat);
+  await audience.getByText(/Saved mapping applied/).waitFor();
+  assert.equal(await audience.getByLabel('First name',{exact:true}).inputValue(),'1');
+  assert.equal(await audience.getByLabel('How did these contacts give permission?',{exact:true}).inputValue(),'');
+  await waitForCommand(page,'audience.previewImport',()=>button(page,'Preview import').click());
+  const selection=audience.getByLabel('Update profile on row 2');
+  await selection.waitFor();
+  assert.equal(await selection.isChecked(),false);
+  await selection.check();
+  await audience.getByText('1 proposed update · 0 phone conflicts · 1 protected').waitFor();
+  await audience.getByLabel('How did these contacts give permission?',{exact:true}).fill('Repeat desk signup');
+  await audience.getByRole('checkbox',{name:'I have permission to contact these people on behalf of this brand.',exact:true}).check();
+  await selection.uncheck();
+  await audience.getByText('0 selected',{exact:true}).waitFor();
+  await selection.check();
+  const changes=page.getByRole('region',{name:'Profile changes',exact:true});
+  await changes.screenshot({path:path.join(screenshotRoot,'02-reviewed-profile-changes.png')});
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+  await changes.screenshot({path:path.join(screenshotRoot,'02-reviewed-profile-mobile.png')});
+  await page.setViewportSize({width:1280,height:900});
+  await waitForCommand(page,'audienceOnboarding.import',()=>button(page,'Import as pending · Update 1 profile').click());
+  await audience.getByText('1 profile updated',{exact:true}).waitFor();
+  assert.deepEqual((await db.brand(workspace,brand,sql=>sql.query("SELECT first_name,state FROM subscribers WHERE email_normalized='new@trail.example.com'"))).rows,[{first_name:'Jay',state:'pending'}]);
+  await assertContact(db,brand,suppressed,'unsubscribed');
+  await button(page,'Forget saved mapping').click();
+  await audience.getByText(/Saved mapping removed/).waitFor();
+  await noAlerts(page);
+}
+
 async function phaseDelivery(page: Page, db: Database, brand: string) {
   const savedGroups = (await db.brand(workspace, brand, sql => sql.query<{id:string;name:string}>(
     'SELECT id,name FROM audience_segments WHERE brand_id=$1 AND name=ANY($2::text[])',
@@ -263,12 +307,28 @@ async function phaseDelivery(page: Page, db: Database, brand: string) {
   await proveDeliveryPreflight(page,group.id);
   const reviewRequest=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/commands/delivery.review');
   await waitForCommand(page, 'delivery.review', () => button(page, 'Review saved campaign').click());
+  await page.getByRole('region',{name:'Delivery review insights'}).waitFor();
+  await page.getByRole('region',{name:'Delivery review insights'}).screenshot({path:path.join(screenshotRoot,'03-review-insights.png')});
   assert.equal((await reviewRequest).postDataJSON().segmentId,group.id,'Normal UI submits the exact selected group.');
   const recipients=(await db.brand(workspace,brand,sql=>sql.query(`SELECT s.email_normalized FROM customer_delivery_recipients p
     JOIN subscribers s ON(s.workspace_id,s.brand_id,s.id)=(p.workspace_id,p.brand_id,p.subscriber_id)`))).rows;
   assert.deepEqual(recipients,[{email_normalized:reader}],'Another confirmed contact outside the chosen group is not selected.');
 
   await waitForCommand(page, 'delivery.approve', () => button(page, 'Approve captured delivery').click());
+  // Add one eligible member after approval. Reviewing again must show both the
+  // addition and the one scheduled overlap without altering the first delivery.
+  await groupCore.execute('segment.members',{operationKey:randomUUID(),brandId:brand,segmentId:group.id,action:'add',emails:['outside@trail.example.com']},actor);
+  await waitForCommand(page,'delivery.review',()=>button(page,'Review saved campaign').click());
+  const insights=page.getByRole('region',{name:'Delivery review insights'});
+  await insights.getByText(/changed by \+1/).waitFor();
+  await insights.getByText(/1 eligible person is also scheduled/).waitFor();
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+  await insights.screenshot({path:path.join(screenshotRoot,'03-review-insights-mobile.png')});
+  await page.setViewportSize({width:1280,height:900});
+  await insights.screenshot({path:path.join(screenshotRoot,'03-review-comparison.png')});
+  const newReview=page.locator('article').filter({has:insights});
+  await waitForCommand(page,'delivery.cancel',()=>newReview.getByRole('button',{name:'Cancel remaining work'}).click());
   // Run the same durable worker through its owner UI; the render dependency is a deterministic
   // injected no-network adapter. The separate pinned Listmonk integration has its own proof.
   await navigate(page, 'Operations');
@@ -485,7 +545,7 @@ try {
   await db.verifyBoundary();
   browser = await chromium.launch({ channel: process.env.FLOCKLETTER_BROWSER_CHANNEL ?? 'chrome' });
   // Fresh app instances retain normal rate limits while the shared database preserves durable workspace progress.
-  for (const [index, journey] of [phaseOne, phaseDelivery, phaseInfrastructure, phaseTwo].entries()) {
+  for (const [index, journey] of [phaseOne, phaseRepeatImport, phaseDelivery, phaseInfrastructure, phaseTwo].entries()) {
     const server = createServer();
     let customer: CustomerWorkflows | undefined;
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'en-US' });

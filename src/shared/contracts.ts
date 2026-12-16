@@ -162,7 +162,7 @@ export const commands = {
   'rehearsal.report': descriptor('Read counts and outcome for one brand rehearsal.', 'campaign:rehearse',false,{brandId:id,id}),
   'rehearsal.outcomes': descriptor('Read submission attempts, private-renderer progress and reported delivery, bounce or complaint for each synthetic recipient. An uncertain result requires provider reconciliation before any new submission.', 'campaign:rehearse',false,{brandId:id,id}),
   'rehearsal.message': descriptor('Read the reviewed email captured inside Flockletter.', 'campaign:rehearse',false,{brandId:id,id}),
-  'audience.previewImport': descriptor('Preview a CSV for one brand. Returns counts and row numbers only.', 'owner', false, importPreviewInput.shape),
+  'audience.previewImport': descriptor('Preview a CSV for one brand. Optionally review profile changes without exposing contact values.', 'owner', false, {...importPreviewInput.shape,reviewChanges:z.boolean().optional()}),
   'audience.applyPracticeImport': descriptor('Apply a staged CSV of fictional .test addresses as pending, with one outcome per row. Current owner session required.', 'owner', true, applyImportInput.shape),
   'audience.exportPage': descriptor('Read one bounded page for an explicitly requested owner export.', 'owner',false, exportPageInput.shape),
   'campaign.list': descriptor('List accessible draft campaigns, newest first.', 'read', false, {}),

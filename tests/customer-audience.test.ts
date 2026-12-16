@@ -797,3 +797,72 @@ it('keeps a removed contact suppressed through a fresh public signup and CSV imp
   expect((await directory()).items).toEqual([]);
   expect((await a.settings()).messages).toEqual(messages);
 });
+
+it('previews seven CSV outcomes and applies only selected, nonblank profile fields once',async()=>{
+  const a=await setup(), core=new CommandService(db);
+  const columns={brandId:a.brand,emailColumn:0,profileColumns:{firstName:1,lastName:2,phone:3,birthday:4,anniversary:5}};
+  const encode=(...rows:string[])=>Buffer.from(['Email,First,Last,Phone,Birthday,Anniversary',...rows].join('\n')).toString('base64');
+  const permission={source:'Synthetic permission list',permissionAffirmed:true};
+  await a.customer.execute('audienceOnboarding.import',{...columns,...permission,operationKey:randomUUID(),
+    csvBase64:encode('change@example.test,Jane,Old,,10-01,2020-02-01','same@example.test,John,Doe,2025550100,,',
+      'protected@example.test,Alice,Smith,,,','other@example.test,Bob,Johnson,,,')},a.owner);
+  await db.brand(a.workspace,a.brand,sql=>sql.query("UPDATE subscribers SET state='unsubscribed' WHERE email_normalized='protected@example.test'"));
+  const file={...columns,csvBase64:encode('new@example.test,Kim,Lee,,02-29,','change@example.test,,New,,11-02,03-01',
+    'same@example.test,John,Doe,2025550100,,','protected@example.test,Alice,Changed,,,','other@example.test,Bob,Changed,2025550100,,',
+    'bad@example.test,Eve,Williams,,13-45,','new@EXAMPLE.test,Kim,Lee,,02-29,')};
+  const preview=await core.execute('audience.previewImport',{...file,reviewChanges:true},a.owner) as import('../src/shared/import-preview.js').ImportPreviewResult;
+  expect(preview.review!.changes.map(x=>x.action)).toEqual(['new','update','unchanged','protected','conflict','invalid','duplicate']);
+  expect(JSON.stringify(preview)).not.toMatch(/@|Johnson|2025550100/);
+  const list=()=>db.brand(a.workspace,a.brand,async sql=>(await sql.query('SELECT first_name,last_name,state FROM subscribers ORDER BY email_normalized')).rows);
+  const before=await list();
+  expect(before).toHaveLength(4);
+  const request={...file,...permission,operationKey:randomUUID(),reviewToken:preview.review!.token,updateRows:[3]};
+  const apply=(input:unknown)=>a.customer.execute('audienceOnboarding.import',input,a.owner);
+  await expect(apply({...request,updateRows:[5]})).rejects.toMatchObject({code:'invalid_update_row'});
+  await expect(apply({...request,reviewToken:undefined})).rejects.toMatchObject({code:'review_required'});
+  await expect(apply({...request,csvBase64:encode('a@example.test,A,New,,,')})).rejects.toMatchObject({code:'import_stale'});
+  expect(await list()).toEqual(before);
+  const result=await apply(request) as {rows:{outcome:string;updatedFields?:string[]}[]};
+  expect(result.rows.map(x=>x.outcome)).toEqual(['pending_added','kept_pending','kept_pending','protected_contact','phone_conflict','invalid_date','duplicate']);
+  expect(result.rows[1]?.updatedFields).toEqual(['lastName','birthday','anniversary']);
+  expect(await apply(request)).toEqual(result);
+  expect(await list()).toEqual([{first_name:'Jane',last_name:'New',state:'pending'},{first_name:'Kim',last_name:'Lee',state:'pending'},...before.slice(1)]);
+  await db.brand(a.workspace,a.brand,async sql=>{
+    expect((await sql.query("SELECT month,day,year FROM contact_dates WHERE type='anniversary'")).rows).toEqual([{month:3,day:1,year:2020}]);
+    expect((await sql.query('SELECT FROM sms_consents')).rowCount).toBe(0);
+  });
+});
+
+it('rejects a queued update after opt-out without applying any other row',async()=>{
+  const a=await setup(),core=new CommandService(db);
+  const file={brandId:a.brand,emailColumn:0,profileColumns:{firstName:1},csvBase64:Buffer.from('Email,First\nkept@example.test,Updated\nnew@example.test,New').toString('base64')};
+  await db.brand(a.workspace,a.brand,sql=>sql.query("INSERT INTO subscribers(workspace_id,brand_id,id,email_normalized,state) VALUES($1,$2,gen_random_uuid(),'kept@example.test','pending')",[a.workspace,a.brand]));
+  const {review}=await core.execute('audience.previewImport',{...file,reviewChanges:true},a.owner) as {review:{token:string}};
+  const job=await a.customer.execute('audienceOnboarding.queueImport',{...file,source:'Synthetic permission',permissionAffirmed:true,
+    operationKey:randomUUID(),reviewToken:review.token,updateRows:[2]},a.owner) as {id:string};
+  await db.brand(a.workspace,a.brand,sql=>sql.query("UPDATE subscribers SET state='unsubscribed'"));
+  await a.customer.tickImport(a.workspace,a.brand);
+  expect(await a.customer.execute('audienceOnboarding.importJob',{id:job.id,brandId:a.brand},a.owner)).toMatchObject({state:'failed',errorCode:'import_stale'});
+  expect(await db.brand(a.workspace,a.brand,async sql=>(await sql.query('SELECT state,first_name FROM subscribers')).rows)).toEqual([{state:'unsubscribed',first_name:null}]);
+});
+
+it('rechecks a full 2,500-row selection in the worker and leaves unselected profiles alone',async()=>{
+  const a=await setup(2500),core=new CommandService(db);
+  await db.brand(a.workspace,a.brand,sql=>sql.query(`
+    INSERT INTO subscribers(workspace_id,brand_id,id,email_normalized,state,first_name)
+    SELECT $1,$2,gen_random_uuid(),'person'||i||'@sample.test','pending','Before' FROM generate_series(1,2500) i`,[a.workspace,a.brand]));
+  const file={brandId:a.brand,emailColumn:0,profileColumns:{firstName:1},csvBase64:Buffer.from(
+    ['Email,First',...Array.from({length:2500},(_,i)=>'person'+(i+1)+'@sample.test,After')].join('\n')).toString('base64')};
+  const {review}=await core.execute('audience.previewImport',{...file,reviewChanges:true},a.owner) as {review:import('../src/shared/import-preview.js').ImportReview};
+  expect(review.changes.filter(r=>r.action==='update')).toHaveLength(2500);
+  const request={...file,operationKey:randomUUID(),source:'Synthetic repeat list',permissionAffirmed:true,reviewToken:review.token,
+    updateRows:review.changes.filter(c=>c.row!==2500).map(c=>c.row)};
+  const job=await a.customer.execute('audienceOnboarding.queueImport',request,a.owner) as {id:string};
+  await a.customer.tickImport(a.workspace,a.brand);
+  const saved=await a.customer.execute('audienceOnboarding.importJob',{brandId:a.brand,id:job.id},a.owner) as {state:string;result:{rows:{updatedFields?:string[]}[]}};
+  expect(saved.state).toBe('complete');
+  expect(saved.result.rows.filter(r=>r.updatedFields)).toHaveLength(2499);
+  expect(await db.brand(a.workspace,a.brand,async sql=>(await sql.query(`
+    SELECT first_name,state,count(*)::int n FROM subscribers GROUP BY first_name,state ORDER BY first_name`)).rows))
+    .toEqual([{first_name:'After',state:'pending',n:2499},{first_name:'Before',state:'pending',n:1}]);
+},60000);

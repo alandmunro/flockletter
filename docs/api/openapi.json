@@ -5426,7 +5426,7 @@
     "/api/v1/commands/audienceOnboarding.import": {
       "post": {
         "operationId": "audienceOnboarding_import",
-        "summary": "Import up to 2,500 CSV rows (1 MiB) for one brand with permission. Immediate subscription additionally requires audience:confirm and the current consent policy. Existing suppression is preserved.",
+        "summary": "Import up to 2,500 CSV rows (1 MiB) for one brand with permission. Immediate subscription additionally requires audience:confirm and the current consent policy. Existing suppression is preserved. Only update explicitly selected profile rows with the matching preview token.",
         "security": [
           {
             "bearerAuth": []
@@ -5492,6 +5492,19 @@
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reviewToken": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "updateRows": {
+                    "maxItems": 2500,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 2,
+                      "maximum": 2501
+                    }
                   },
                   "permissionAffirmed": {
                     "type": "boolean",
@@ -5624,6 +5637,19 @@
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reviewToken": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "updateRows": {
+                    "maxItems": 2500,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 2,
+                      "maximum": 2501
+                    }
                   },
                   "permissionAffirmed": {
                     "type": "boolean",
@@ -13614,7 +13640,7 @@
     "/api/v1/commands/sms.configure": {
       "post": {
         "operationId": "sms_configure",
-        "summary": "Set the workspace short name, notification email, time zone, the optional sign-up fields (name, phone, birthday, anniversary) and whether people may sign up for texts without an email.",
+        "summary": "In practice mode, optionally narrow local sending hours and monthly frequency or clear those restrictions with null. Set the workspace short name, notification email, time zone, the optional sign-up fields (name, phone, birthday, anniversary) and whether people may sign up for texts without an email.",
         "security": [
           {
             "bearerAuth": []
@@ -13650,6 +13676,39 @@
                         "maxLength": 254,
                         "format": "email",
                         "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "ownerLimits": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "start": {
+                            "type": "integer",
+                            "minimum": 8,
+                            "maximum": 20
+                          },
+                          "end": {
+                            "type": "integer",
+                            "minimum": 9,
+                            "maximum": 21
+                          },
+                          "monthly": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 31
+                          }
+                        },
+                        "required": [
+                          "start",
+                          "end",
+                          "monthly"
+                        ],
+                        "additionalProperties": false
                       },
                       {
                         "type": "null"
@@ -18210,7 +18269,7 @@
     "/api/v1/commands/audience.previewImport": {
       "post": {
         "operationId": "audience_previewImport",
-        "summary": "Preview a CSV for one brand. Returns counts and row numbers only.",
+        "summary": "Preview a CSV for one brand. Optionally review profile changes without exposing contact values.",
         "security": [
           {
             "bearerAuth": []
@@ -18271,6 +18330,9 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "reviewChanges": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

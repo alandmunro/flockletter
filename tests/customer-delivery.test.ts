@@ -1414,3 +1414,66 @@ it('skips a prepared recipient removed before submission',async()=>{
   await second.delivery.worker.tick(second.workspaceId,later.id);
   expect(await second.delivery.execute('delivery.report',{brandId:second.brandId,id:later.id},second.actor)).toMatchObject({accepted:0,skipped:1});
 });
+
+it('compares only matching approved groups, retains a frozen comparison and flags changed destinations',async()=>{
+  const f=await factory(),groups=new CommandService(db,undefined,async()=>true);
+  const review=(version=1,extra={})=>f.delivery.execute('delivery.review',{
+    brandId:f.brandId,campaignId:f.campaign.id,expectedVersion:version,operationKey:randomUUID(),...extra,
+  },f.actor) as Promise<DeliveryView>;
+  const revise=async(subject:string,url:string)=>db.brand(f.workspaceId,f.brandId,sql=>sql.query(
+    "UPDATE campaigns SET content=content || $2::jsonb,version=version+1 WHERE id=$1",
+    [f.campaign.id,JSON.stringify({subject,ctaLabel:'Details',ctaUrl:url})]));
+  await revise('News','https://example.com/old');
+  const initial=await review(2);
+  expect(initial.insights).toEqual({overlap:{campaigns:0,greetings:0,unique:0}});
+  await f.delivery.execute('delivery.approve',{brandId:f.brandId,id:initial.id,operationKey:randomUUID()},f.actor);
+  await db.brand(f.workspaceId,f.brandId,async sql=>{
+    await sql.query("INSERT INTO subscribers(workspace_id,brand_id,id,email_normalized,state) VALUES($1,$2,gen_random_uuid(),'second@shop.test','confirmed')",[f.workspaceId,f.brandId]);
+  });
+  await revise('Changed news','https://example.com/new?private=hidden');
+  const changed=await review(3);
+  expect(changed.insights?.comparison).toEqual({previous:1,current:2,added:1,removed:0});
+  expect(changed.insights?.changes).toEqual(expect.arrayContaining(['Subject',expect.stringMatching(/Link destinations/)]));
+  expect(changed.insights?.details).toEqual(expect.arrayContaining([
+    {label:'Subject',previous:'News',current:'Changed news'},
+    expect.objectContaining({previous:'example.com',current:'example.com (destination changed)'}),
+  ]));
+  expect(changed.insights?.overlap).toEqual({campaigns:1,greetings:0,unique:1});
+  expect(JSON.stringify(changed.insights)).not.toMatch(/shop.test|hidden|https:/);
+  const segment=await groups.execute('segment.create',{brandId:f.brandId,operationKey:randomUUID(),name:'Other audience'},f.actor) as {id:string};
+  await groups.execute('segment.members',{operationKey:randomUUID(),brandId:f.brandId,segmentId:segment.id,action:'add',emails:['second@shop.test']},f.actor);
+  const grouped=await review(3,{segmentId:segment.id});
+  expect(grouped.insights?.comparison).toBeUndefined();
+  expect(grouped.insights?.changes).toContain('Audience selection');
+  expect(grouped.insights?.overlap.unique).toBe(0);
+  await db.brand(f.workspaceId,f.brandId,sql=>sql.query("UPDATE subscribers SET state='unsubscribed' WHERE id=$1",[f.subscriberId]));
+  expect((await review(3)).insights?.comparison).toEqual({previous:1,current:1,added:1,removed:1});
+  const history=await f.delivery.execute('delivery.list',{brandId:f.brandId},f.actor) as DeliveryView[];
+  expect(history.find(d=>d.id===changed.id)?.insights).toEqual(changed.insights);
+  expect(f.renderCalls).toEqual([]);
+});
+
+it('deduplicates same-local-day greetings and queued campaigns without modifying either',async()=>{
+  const f=await factory();
+  const {DateAutomations}=await import('../src/server/date-automations/service.js');
+  const {planBrand}=await import('../src/server/date-automations/planner.js');
+  const {setDate}=await import('../src/server/subscribers/people.js');
+  const dates=new DateAutomations(db,'capture',async()=>true);
+  const keys={brandId:f.brandId,kind:'birthday'};
+  await dates.execute('dateAutomation.save',{...keys,operationKey:randomUUID(),expectedRevision:0,
+    settings:{time:'09:00',startHour:9,endHour:20,zone:'America/New_York',sms:'Happy birthday!',email:{subject:'Happy birthday',body:'Greetings'}}},f.actor);
+  await dates.execute('dateAutomation.activate',{...keys,operationKey:randomUUID(),expectedRevision:1,confirmRecurring:true},f.actor);
+  await db.brand(f.workspaceId,f.brandId,async sql=>{
+    await sql.query('UPDATE date_automations SET activated_at=$1,next_scan=$1',[new Date('2026-11-07')]);
+    await setDate(sql,f.workspaceId,f.brandId,{subscriber:f.subscriberId,contact:null},'birthday',{month:11,day:8},'Birthday');
+  });
+  await planBrand(db,f.workspaceId,f.brandId,'capture',base);
+  await reviewAndApprove(f);
+  const check=(dueAt:string)=>f.delivery.execute('delivery.review',{operationKey:randomUUID(),brandId:f.brandId,campaignId:f.campaign.id,expectedVersion:1,dueAt},f.actor) as Promise<DeliveryView>;
+  const late=await check('2026-11-09T04:59:00.000Z');
+  expect(late.insights?.overlap).toEqual({campaigns:1,greetings:1,unique:1});
+  expect(late.insights?.changes).toContain('Schedule');
+  expect((await check('2026-11-09T05:00:00.000Z')).insights?.overlap.unique).toBe(0);
+  expect((await db.brand(f.workspaceId,f.brandId,sql=>sql.query('SELECT state FROM date_occurrences'))).rows).toEqual([{state:'planned'}]);
+  expect(f.renderCalls).toEqual([]);
+});

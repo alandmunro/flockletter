@@ -29,7 +29,7 @@ const labels = {
 const fields = Object.keys(labels) as (keyof typeof labels)[];
 
 type Company = { id: string; name: string; registration: string };
-export function TextingOnboarding({ api, companies, refreshCompanies, onOpenAudience }: { onOpenAudience?: (brand?: string) => void; api: Api; companies: Company[]; refreshCompanies: () => Promise<void> }) {
+export function TextingOnboarding({ api, companies, refreshCompanies, onOpenAudience, profileRevision }: { profileRevision?:number; onOpenAudience?: (brand?: string) => void; api: Api; companies: Company[]; refreshCompanies: () => Promise<void> }) {
   const [selection, setSelection] = useState('');
   const company = companies.find(item => item.id === selection) ?? companies[0];
   if (!company) return null;
@@ -39,11 +39,11 @@ export function TextingOnboarding({ api, companies, refreshCompanies, onOpenAudi
     <label>Company to register<select value={company.id} onChange={event => setSelection(event.target.value)}>
       {companies.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
     </select></label>
-    <Enrollment key={company.id} api={api} company={company} onOpenAudience={onOpenAudience} refreshCompanies={refreshCompanies} />
+    <Enrollment key={company.id} profileRevision={profileRevision} api={api} company={company} onOpenAudience={onOpenAudience} refreshCompanies={refreshCompanies} />
   </section>;
 }
 
-function Enrollment({ api, company, refreshCompanies, onOpenAudience }: { onOpenAudience?: (brand?: string) => void; api: Api; company: Company; refreshCompanies: () => Promise<void> }) {
+function Enrollment({ api, company, refreshCompanies, onOpenAudience, profileRevision }: { profileRevision?:number; onOpenAudience?: (brand?: string) => void; api: Api; company: Company; refreshCompanies: () => Promise<void> }) {
   const companyId = company.id;
   const [view, setView] = useState<OnboardingView>();
   const [edit, setEdit] = useState(false);
@@ -132,7 +132,7 @@ function Enrollment({ api, company, refreshCompanies, onOpenAudience }: { onOpen
         onClick={() => onOpenAudience(view.signupSetup!.brandId!)}>Open signup settings</button>}
       {!view.signupSetup.mobileEnabled && <p>Enable the optional mobile number field on this workspace’s signup pages. Subscribers choose texting separately.</p>}
       {!view.signupSetup.mobileEnabled && <button className="btn secondary" disabled={busy} onClick={() => void action(async () => {
-        await api.call('sms.configure', {operationKey:operationKey(),expectedRevision:view.signupSetup!.profileRevision,phoneField:true});
+        await api.call('sms.configure', {operationKey:operationKey(),expectedRevision:Math.max(profileRevision??1,view.signupSetup!.profileRevision),phoneField:true});
       })}>Enable optional mobile number field</button>}
     </section>}
     {device?.id === draftId && device?.unreadable && <div role="alert"><p>Your browser could not open private draft storage. Reload to try again.</p>

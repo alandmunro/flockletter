@@ -1,3 +1,5 @@
+import {ImportChanges} from './ImportChanges.js';
+import {saveMapping,loadMapping,forgetMapping} from './import-mapping.js';
 import { CampaignPreview } from './CampaignPreview.js';
 import { SignupDesignStudio } from './SignupDesignStudio.js';
 import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
@@ -55,6 +57,23 @@ export function AudienceOnboarding({
   const [preview, setPreview] = useState<ImportPreviewResult>(),
     [reading, setReading] = useState(false);
   const selection = useRef(0);
+  const [updateRows,setUpdateRows]=useState<number[]>([]);
+  const [mappingNotice,setMappingNotice]=useState('');
+  function resetReview() {
+    setPreview(undefined);
+    setUpdateRows([]);
+    setPermission(false);
+    setConfirmImport(false);
+  }
+  async function rememberMapping() {
+    const attempt=selection.current;
+    try {
+      await saveMapping(brandId,headers,{emailColumn:column,profileColumns});
+      if(attempt===selection.current)setMappingNotice('Mapping saved for this brand on this browser.');
+    } catch(cause) {
+      if(attempt===selection.current)setMappingNotice(explain(cause));
+    }
+  }
   const [source, setSource] = useState(''),
     [permission, setPermission] = useState(false),
     [result, setResult] = useState<ImportResult>();
@@ -110,7 +129,9 @@ export function AudienceOnboarding({
           refreshAudience();
         } else {
           setNotice('');
-          setError(job.errorCode === 'consent_changed'
+          setError(job.errorCode === 'import_stale'
+            ? 'Contacts or permissions changed. Preview the file again before updating any rows.'
+            : job.errorCode === 'consent_changed'
             ? 'The consent policy changed. Review it before importing again.'
             : 'The queued import could not finish. Check your access and settings, then preview the file again.');
           setPreview(undefined);
@@ -151,6 +172,10 @@ export function AudienceOnboarding({
     try {
       const value = await api.call<ImportResult>(command, { brandId, ...input, operationKey: key });
       pending.current.delete(slot);
+      if (command === 'audienceOnboarding.import' || command === 'audienceOnboarding.queueImport') {
+        resetReview();
+        setSource('');
+      }
       if (command === 'audienceOnboarding.import') setResult(value);
       if (command === 'audienceOnboarding.queueImport') {
         setResult(undefined);
@@ -161,6 +186,7 @@ export function AudienceOnboarding({
       onChanged?.();
       if (command === 'audienceOnboarding.exerciseConfirm') setCapture(undefined);
     } catch (cause) {
+      if ((command==='audienceOnboarding.import'||command==='audienceOnboarding.queueImport') && /preview .*again/i.test(explain(cause))) resetReview();
       setError(explain(cause));
     } finally {
       inFlight.current = false;
@@ -171,6 +197,9 @@ export function AudienceOnboarding({
     const request = ++selection.current;
     setError('');
     setCsv('');
+    setSource('');
+    setUpdateRows([]);
+    setMappingNotice('');
     setHeaders([]);
     setProfileColumns({});
     setResult(undefined);
@@ -183,6 +212,7 @@ export function AudienceOnboarding({
       if (file.size > importLimits.bytes) throw new Error('Choose a CSV file of 1 MiB or less.');
       const parsed = readImportCsv(new Uint8Array(await file.arrayBuffer()));
       const encoded = await base64(file);
+      const preset = await loadMapping(brandId,parsed.headers);
       if (request !== selection.current) return;
       setHeaders(parsed.headers);
       setColumn(
@@ -191,6 +221,11 @@ export function AudienceOnboarding({
           parsed.headers.findIndex((header) => /email/i.test(header)),
         ),
       );
+      if(preset) {
+        setColumn(preset.emailColumn);
+        setProfileColumns(preset.profileColumns);
+        setMappingNotice('Saved mapping applied. Review the columns and confirm permission again.');
+      }
       setCsv(encoded);
     } catch (cause) {
       if (request === selection.current) setError(explain(cause));
@@ -204,10 +239,13 @@ export function AudienceOnboarding({
     setBusy(true);
     setError('');
     try {
+      setUpdateRows([]);
+      setPreview(undefined);
       setPreview(
         await api.call<ImportPreviewResult>('audience.previewImport', {
           brandId,
           csvBase64: csv,
+          reviewChanges:true,
           emailColumn: column,
           ...(Object.keys(profileColumns).length ? { profileColumns } : {}),
         }),
@@ -389,7 +427,7 @@ export function AudienceOnboarding({
               () =>
                 void change(
                   (preview?.rows ?? 0) > 500 ? 'audienceOnboarding.queueImport' : 'audienceOnboarding.import',
-                  { csvBase64: csv, emailColumn: column, ...(Object.keys(profileColumns).length ? { profileColumns } : {}), source, permissionAffirmed: true, confirmWithoutEmail: confirmImport, ...(confirmImport ? {consentPolicyVersion: view.policyVersion} : {}) },
+                  { csvBase64: csv, emailColumn: column, ...(preview?.review ? {reviewToken:preview.review.token,updateRows} : {}), ...(Object.keys(profileColumns).length ? { profileColumns } : {}), source, permissionAffirmed: true, confirmWithoutEmail: confirmImport, ...(confirmImport ? {consentPolicyVersion: view.policyVersion} : {}) },
                   (preview?.rows ?? 0) > 500 ? 'Import queued. You can leave this page while it runs.' : confirmImport ? 'Import finished. Permission recorded; no confirmation emails sent.' : 'Import finished. Review the results and request confirmations for pending contacts.',
                 ),
             )
@@ -411,9 +449,8 @@ export function AudienceOnboarding({
                   value={column}
                   onChange={(e) => {
                     setColumn(Number(e.target.value));
-                    setPreview(undefined);
-                    setPermission(false);
-                    setConfirmImport(false);
+                    resetReview();
+                    setMappingNotice('');
                   }}
                 >
                   {headers.map((header, index) => (
@@ -426,7 +463,7 @@ export function AudienceOnboarding({
             )}
             {headers.length > 0 && <details>
               <summary>Map optional contact details</summary>
-              <p>Details are saved for new email contacts. Imported phone numbers receive no text permission.</p>
+              <p>Map names and dates for new contacts or review changes to existing profiles. Importing a number never grants texting permission.</p>
               {importProfileFields.map(field => <div key={field} className="field">
                 <label htmlFor={importMappingId + field}>{importFieldLabels[field]}</label>
                 <select id={importMappingId + field} value={profileColumns[field] ?? ''} onChange={event => {
@@ -434,15 +471,25 @@ export function AudienceOnboarding({
                   if (event.target.value === '') delete next[field];
                   else next[field] = Number(event.target.value);
                   setProfileColumns(next);
-                  setPreview(undefined);
-                  setPermission(false);
-                  setConfirmImport(false);
+                  resetReview();
+                  setMappingNotice('');
                 }}>
                   <option value="">Skip this field</option>
                   {headers.map((header, index) => <option key={index} value={index}>{index + 1}. {header || 'Unnamed column'}</option>)}
                 </select>
               </div>)}
             </details>}
+            {headers.length>0 && <>
+              <div className="actions">
+                <button className="btn secondary" type="button" onClick={()=>void rememberMapping()}>Save column mapping</button>
+                <button className="btn secondary" type="button" onClick={()=>{
+                  try {forgetMapping(brandId);setMappingNotice('Saved mapping removed. Current columns are unchanged.');}
+                  catch {setMappingNotice('Could not clear this browser’s saved mapping.');}
+                }}>Forget saved mapping</button>
+              </div>
+              <p className="help">Save one layout per brand on this browser. Only column positions and a header fingerprint are stored. The same headers must appear in the same order.</p>
+              {mappingNotice&&<p role="status">{mappingNotice}</p>}
+            </>}
             <button
               type="button"
               className="btn secondary"
@@ -458,6 +505,7 @@ export function AudienceOnboarding({
                 duplicate · {preview.invalid} invalid. Existing choices are preserved.
               </p>
             )}
+            {preview?.review&&<ImportChanges key={preview.review.token} review={preview.review} selected={updateRows} onChange={setUpdateRows}/>}
             <label>
               How did these contacts give permission?
               <input
@@ -486,6 +534,7 @@ export function AudienceOnboarding({
               : 'To certify contacts during import, save and enable this brand’s consent policy in step 1 first.'}</p>
             <button className="btn" disabled={!csv || !permission || !preview || (confirmImport && !view.enabled)} type="submit">
               {confirmImport ? 'Import and subscribe without email' : 'Import as pending'}
+              {updateRows.length && preview?.review ? ' · Update '+updateRows.length+(updateRows.length===1?' profile':' profiles') : ''}
             </button>
           </fieldset>
         </form>
