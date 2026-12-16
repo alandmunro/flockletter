@@ -314,6 +314,24 @@ try {
       assert.deepEqual(messages.rows, [{ purpose: 'confirmation', rendered_body: optInMessage }, { purpose: 'help', rendered_body: helpMessage }]);
     });
     await recipient.close();
+
+    if (hosted) await page.setViewportSize({ width: 390, height: 844 });
+    const composer = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Send a text', exact: true }) });
+    const message = composer.locator('textarea');
+    const reviewButton = composer.getByRole('button', { name: 'Review before sending' });
+    await message.fill('Ask us about credit repair.');
+    await composer.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await reviewButton.click();
+    await composer.getByRole('alert').filter({ hasText: 'finance' }).waitFor();
+    assert.ok(await composer.getByRole('button', { name: 'Send this text now' }).isDisabled());
+    if (hosted) assert.ok(await composer.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    await message.fill('New office hours this week.');
+    assert.ok(await reviewButton.isDisabled());
+    await composer.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await reviewButton.click();
+    await composer.getByText(/Practice screening uses English keywords/).waitFor();
+    assert.equal(await composer.getByRole('alert').count(), 0);
+    console.log('Verified blocked practice broadcast, disabled stale review and review after correction.');
   } catch (error) {
     console.error((await page.locator('main').innerText()).slice(-3500));
     throw error;

@@ -1061,6 +1061,7 @@
                       "send_window_end_hour",
                       "contact_monthly_limit",
                       "carrier_daily_limit",
+                      "mock_owner_review_threshold",
                       "mock_low_volume_daily_limit",
                       "mock_standard_daily_limit",
                       "mock_sole_proprietor_daily_limit",
@@ -2149,7 +2150,7 @@
     "/api/operator/v1/commands/platform.textingMock": {
       "post": {
         "operationId": "platform_textingMock",
-        "summary": "Staging mock only: script provider faults, decide brand or campaign status, deliver queued callbacks, or receive a text from a phone.",
+        "summary": "Staging mock only: simulate line type at consent, script provider faults, decide brand or campaign status, deliver queued callbacks, or receive a text from a phone.",
         "security": [
           {
             "operatorSession": []
@@ -2176,6 +2177,34 @@
                   },
                   "action": {
                     "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "line_type"
+                          },
+                          "contactId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "lineType": {
+                            "type": "string",
+                            "enum": [
+                              "mobile",
+                              "landline",
+                              "unknown"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "contactId",
+                          "lineType"
+                        ],
+                        "additionalProperties": false
+                      },
                       {
                         "type": "object",
                         "properties": {

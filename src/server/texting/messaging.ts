@@ -1,3 +1,4 @@
+import { screenMessage } from './practice-screen.js';
 import { practicePlanLimits } from './commercial.js';
 // Consent (FL-SMS-005/006), delivery controls (FL-SMS-009/011/012) and inbound handling (FL-SMS-015).
 import {giftSendingHold} from '../workspace-gifts/service.js';
@@ -18,6 +19,8 @@ export type Forward = (message: {
 }) => Promise<'forwarded' | 'captured' | 'failed' | 'uncertain'>;
 export type DispatchAuthority = (sql: Sql, workspace: string, companyId: string, actorId: string) => Promise<boolean>;
 export type MessagingOptions = {
+  isOwner?: (user: string, workspace: string) => Promise<boolean>;
+  practiceLineType?: (sql: Sql, workspace: string, contact: string) => Promise<string | null>;
   defaults?: import('./storage.js').SettingValues; practiceBilling?: boolean; annualClaim?:(sql:Sql,w:string,brand:string,id:string,now:Date,company:string)=>Promise<string|null>; db: Database; port: TwilioMessagingPort; seal: CredentialSeal; origin: string; forward?: Forward; canDispatch?: DispatchAuthority; now?: () => Date };
 
 const permanentStatusCodes = new Set(['30005', '30006', '21211', '21614', '21612']);
@@ -122,15 +125,26 @@ export class TextingMessaging {
       if(reason==='outside_window'||reason==='authority_verification_unavailable'||reason==='subscription_ineligible') return defer(new Date(now.getTime()+60000),reason);
       if(reason) return skip(reason);
     }
-    if (row.send_id && this.options.canDispatch) {
-      const actor = (await sql.query<{ confirmed_by: string | null }>('SELECT confirmed_by FROM sms_sends WHERE id=$1', [row.send_id])).rows[0]?.confirmed_by;
-      if (!actor) return skip('send_authority_revoked');
-      let authorized: boolean;
-      try { authorized = await this.options.canDispatch(sql, workspace, row.company_id, actor); }
-      catch { return defer(new Date(now.getTime() + 5 * 60000), 'send_authority_unavailable'); }
-      if (!authorized) return skip('send_authority_revoked');
-    }
     const {settings} = await sendingPolicy(sql, workspace, this.options.defaults);
+    const practiceBroadcast = this.options.practiceBilling && row.purpose === 'broadcast';
+    if (row.send_id && (this.options.canDispatch || practiceBroadcast)) {
+      const send = (await sql.query<{ confirmed_by: string | null; confirmation: {
+        recipients: number; practiceReview?: { ownerRequired: boolean };
+      } | null }>('SELECT confirmed_by,confirmation FROM sms_sends WHERE id=$1', [row.send_id])).rows[0];
+      const actor = send?.confirmed_by;
+      if (!actor) return skip('send_authority_revoked');
+      try {
+        if (this.options.canDispatch && !await this.options.canDispatch(sql, workspace, row.company_id, actor))
+          return skip('send_authority_revoked');
+        const review = send.confirmation;
+        // Keep the original owner requirement even if the operator later raises the threshold.
+        if (practiceBroadcast && (!review || !Number.isSafeInteger(review.recipients) || review.recipients < 1 ||
+          review.practiceReview?.ownerRequired || review.recipients > (settings.mock_owner_review_threshold ?? 0))) {
+          if (!actor.startsWith('user:') || !await this.options.isOwner?.(actor.slice(5), workspace))
+            return skip('owner_required');
+        }
+      } catch { return defer(new Date(now.getTime() + 5 * 60000), 'send_authority_unavailable'); }
+    }
     if (this.options.practiceBilling) {
       const plan = await practicePlanLimits(sql, workspace, now, settings, row.created_at);
       if (plan.hold === 'texting_plan_cancelled') return skip(plan.hold);
@@ -184,6 +198,11 @@ export class TextingMessaging {
     await sql.query('INSERT INTO sms_usage(workspace_id,period_month) VALUES($1,$2) ON CONFLICT DO NOTHING', [workspace, period]);
     const usage = (await sql.query<{ segments_reserved: number; segments_used: number }>('SELECT * FROM sms_usage WHERE period_month=$1 FOR UPDATE', [period])).rows[0]!;
     if (usage.segments_reserved + usage.segments_used + row.segments > required.monthly_segment_allowance) return defer(new Date(now.getTime() + 15 * 60000), 'allowance_exhausted');
+    if (this.options.practiceBilling && (row.purpose === 'broadcast' || row.purpose === 'test')) {
+      const blocked = screenMessage(row.rendered_body);
+      await audit(sql, workspace, 'worker', 'worker', 'message.screen', row.id, null, { blocked });
+      if (blocked.length) return skip('restricted_content');
+    }
     await sql.query('UPDATE sms_usage SET segments_reserved=segments_reserved+$2 WHERE period_month=$1', [period, row.segments]);
     await sql.query(`UPDATE sms_messages SET state='admitted',reason=NULL,send_day=$2,reserved_segments=$3,updated_at=clock_timestamp() WHERE id=$1`, [row.id, day(now), row.segments]);
     return false;
@@ -309,6 +328,17 @@ export class TextingMessaging {
       if (classification === 'stop') await setConsent(sql, workspace, number.company_id, contact.id, 'opted_out', 'opted_out', 'inbound_sms', 'contact', 'webhook', { messageId: sid });
       if (classification === 'start' && ['opted_out', 'pending_reenrollment'].includes(consent)) await setConsent(sql, workspace, number.company_id, contact.id, 'opted_in', 'opted_in_start', 'inbound_sms', 'contact', 'webhook', { messageId: sid });
       if (classification === 'confirm') await setConsent(sql, workspace, number.company_id, contact.id, 'opted_in', 'confirmed', 'inbound_sms', 'contact', 'webhook', { messageId: sid });
+      if (this.options.practiceLineType && (classification === 'confirm' ||
+        (classification === 'start' && ['opted_out', 'pending_reenrollment'].includes(consent)))) {
+        const lineType = await this.options.practiceLineType(sql, workspace, contact.id) ?? 'unknown';
+        await audit(sql, workspace, 'twilio', 'webhook', 'mock.line_checked', contact.id, null, { lineType });
+        // Consent and reachability are independent. A mobile or unknown result never clears a suppression.
+        if (lineType === 'landline' && contact.textable) {
+          await sql.query(`UPDATE sms_contacts SET textable=false,not_textable_reason='landline',updated_at=clock_timestamp() WHERE id=$1`, [contact.id]);
+          await sql.query(`INSERT INTO sms_consent_events(workspace_id,id,company_id,contact_id,event,source,recorded_by)
+            VALUES($1,$2,$3,$4,'not_textable','inbound_sms','mock_lookup')`, [workspace, randomUUID(), number.company_id, contact.id]);
+        }
+      }
       if (classification === 'help') {
         await sql.query(`INSERT INTO sms_consent_events(workspace_id,id,company_id,contact_id,event,source,evidence_message_id,recorded_by) VALUES($1,$2,$3,$4,'help','inbound_sms',$5,'contact')`, [workspace, randomUUID(), number.company_id, contact.id, sid]);
         await queueText(sql, workspace, { companyId: number.company_id, contactId: contact.id, purpose: 'help', to: from, body: number.help_reply ?? helpText(await businessName(sql, number.company_id), number.help_contact) });

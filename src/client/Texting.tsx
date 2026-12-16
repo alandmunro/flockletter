@@ -10,10 +10,12 @@ import { TextingOnboarding } from './TextingOnboarding.js';
 type LimitsView={bounds:OwnerTextLimits|null;owner:OwnerTextLimits|null;effective:OwnerTextLimits|null;conflict:boolean};
 type Status = { sendingLimits?:LimitsView; mode: string; practicePlan?: PracticePlanStatus | null; onboardingAvailable?: boolean; profile: null | { shortName: string | null; notificationEmail: string | null; timeZone: string; phoneField: boolean; birthdayField: boolean; anniversaryField: boolean; anniversaryLabel: string; nameField: boolean; phoneOnlySignup: boolean; revision: number };
   companies: { id: string; name: string; registration: string; number: string | null; numberState: string | null; canSend: boolean; sendingHold?: string | null }[]; usage: { month: string; used: number; reserved: number; allowance: number | null }; settingsNeeded: string[] };
-type Review = { effectiveLimits?:OwnerTextLimits|null; id: string; revision: number; preview: string; encoding: string; perSegment: number; recipients: number; segments: number; gsm7Recipients: number; ucs2Recipients: number;
+type Review = { practiceReview?: { ownerRequired: boolean; ownerThreshold: number; blockedCategories: string[] }; effectiveLimits?:OwnerTextLimits|null; id: string; revision: number; preview: string; encoding: string; perSegment: number; recipients: number; segments: number; gsm7Recipients: number; ucs2Recipients: number;
   allowance: { total: number | null; remaining: number | null; afterSend: number | null }; daysNeeded: number | null; links: { link: string; allowed: boolean }[]; gaps: string[]; digest?: string };
 type Contact = { id: string; phone: string; name: string | null; textable: boolean; notTextableReason: string | null; consents: { companyId: string; state: string }[] };
 const gapText: Record<string, string> = {
+  owner_required: 'Ask a workspace owner to review and confirm this broadcast.',
+  restricted_content: 'Edit the message, links or merged fields and review again.',
   texting_plan_cancelled: 'The practice texting plan has been cancelled.', texting_plan_pending: 'The practice plan is waiting for registration approval.',
   texting_spend_cap: 'The workspace has reached its monthly practice texting spending cap.',
   link_not_allowed: 'A link points outside your verified domain and Flockletter-hosted pages.', short_name_required: 'Set a short name before sending links.',
@@ -134,25 +136,32 @@ function Profile({ api, status, busy, act }: { api: Api; status: Status; busy: b
     {saved && <p role="status" className="notice success">Texting settings saved.</p>}</fieldset></form></section>;
 }
 function Composer({ api, companies, busy, act }: { api: Api; companies: Status['companies']; busy: boolean; act: Act }) {
-  const [companyId, setCompanyId] = useState(companies[0]?.id ?? ''), [body, setBody] = useState(''), [draft, setDraft] = useState<{ id: string; revision: number } | null>(null);
+  const [companyId, setCompanyId] = useState(companies[0]?.id ?? ''), [body, setBody] = useState(''), [draft, setDraft] = useState<{ id: string; revision: number; body: string } | null>(null);
   const [review, setReview] = useState<Review | null>(null), [schedule, setSchedule] = useState(''), [phone, setPhone] = useState(''), [code, setCode] = useState(''), [note, setNote] = useState('');
   const local = encodeText(body), blocked = blockedCharacters(plainText(body));
-  const saveDraft = () => act(async () => { const saved = await api.call<{ id: string; revision: number }>('sms.draft', { operationKey: operationKey(), companyId, body, ...(draft ? { id: draft.id, expectedRevision: draft.revision } : {}) }); setDraft(saved); setReview(null); });
+  const unsaved = draft !== null && draft.body !== body;
+  const saveDraft = () => act(async () => { const saved = await api.call<{ id: string; revision: number; body: string }>('sms.draft', { operationKey: operationKey(), companyId, body, ...(draft ? { id: draft.id, expectedRevision: draft.revision } : {}) }); setDraft(saved); setBody(saved.body); setReview(null); });
   return <section className="card"><h2>Send a text</h2>
-    <label>Company<select value={companyId} onChange={e => { setCompanyId(e.target.value); setDraft(null); setReview(null); }}>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+    <label>Company<select disabled={busy} value={companyId} onChange={e => { setCompanyId(e.target.value); setDraft(null); setReview(null); }}>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
     <label>Message <span className="help">(use {'{{name|friend}}'} for first name; the business name and “Reply STOP to opt out.” are added when missing)</span>
-      <textarea maxLength={1600} value={body} onChange={e => { setBody(e.target.value); setReview(null); }} /></label>
+      <textarea disabled={busy} maxLength={1600} value={body} onChange={e => { setBody(e.target.value); setReview(null); }} /></label>
     <p className="help">{local.units} characters · {local.segments} segment{local.segments === 1 ? '' : 's'} at {local.perSegment} characters each ({local.encoding === 'gsm7' ? 'standard' : 'extended characters'}). Counts are checked again for each recipient.</p>
     {blocked.length > 0 && <p className="notice error">Remove emoji and decorative symbols: {blocked.join(' ')}</p>}
     <div className="button-row">
       <button className="btn secondary" disabled={busy || !body || blocked.length > 0} onClick={() => void saveDraft()}>{draft ? 'Save changes' : 'Save draft'}</button>
-      <button className="btn secondary" disabled={busy || !draft} onClick={() => void act(async () => setReview(await api.call<Review>('sms.review', { id: draft!.id, expectedRevision: draft!.revision })))}>Review before sending</button>
+      <button className="btn secondary" disabled={busy || !draft || unsaved} onClick={() => void act(async () => setReview(await api.call<Review>('sms.review', { id: draft!.id, expectedRevision: draft!.revision })))}>Review before sending</button>
     </div>
+    {unsaved && <p role="status">Save changes before reviewing or testing this text.</p>}
     {review && <div className="notice"><p><strong>{review.recipients}</strong> recipients · <strong>{review.segments}</strong> segments ({review.ucs2Recipients} use the 70-character limit)
       {review.allowance.remaining !== null && ` · ${review.allowance.remaining} segments left this month, ${review.allowance.afterSend} after this send`}
       {review.daysNeeded && review.daysNeeded > 1 && ` · takes about ${review.daysNeeded} days at your daily limit`}.</p>
       {review.effectiveLimits&&<p>Local hours {review.effectiveLimits.start}:00 to {review.effectiveLimits.end}:00 · Up to {review.effectiveLimits.monthly} marketing texts per contact each month</p>}
       <p className="help">Example: {review.preview}</p>
+      {review.practiceReview && <p className="help">Practice screening uses English keywords. Review the message and merged fields for anything it missed.</p>}
+      {review.practiceReview?.ownerRequired && <p>{review.practiceReview.ownerThreshold
+        ? `Practice broadcasts above ${review.practiceReview.ownerThreshold} recipients require owner approval.`
+        : 'All practice broadcasts require owner approval.'}</p>}
+      {!!review.practiceReview?.blockedCategories.length && <p role="alert">Practice screening blocked this message for {review.practiceReview.blockedCategories.join(', ')}.</p>}
       {review.gaps.map(g => <p key={g} className="notice error">{gapText[g] ?? g}</p>)}
       <label>Schedule (optional)<input type="datetime-local" value={schedule} onChange={e => setSchedule(e.target.value)} /></label>
       <button className="btn" disabled={busy || review.gaps.length > 0} onClick={() => void act(async () => { await api.call('sms.confirm', { operationKey: operationKey(), id: review.id, expectedRevision: review.revision, digest: review.digest, ...(schedule ? { scheduledAt: new Date(schedule).toISOString() } : {}) }); setNote(schedule ? 'Scheduled.' : 'Sending. Texts go out within quiet hours and your daily limit.'); setDraft(null); setReview(null); setBody(''); })}>
@@ -162,7 +171,7 @@ function Composer({ api, companies, busy, act }: { api: Api; companies: Status['
       <button className="btn secondary" disabled={busy || !phone} onClick={() => void act(async () => { await api.call('sms.verifyPhone', { operationKey: operationKey(), phone }); setNote('Code sent.'); })}>Send code</button>
       <input inputMode="numeric" maxLength={6} placeholder="6-digit code" value={code} onChange={e => setCode(e.target.value)} />
       <button className="btn secondary" disabled={busy || code.length !== 6} onClick={() => void act(async () => { const r = await api.call<{ verified: boolean }>('sms.confirmPhone', { operationKey: operationKey(), code }); setNote(r.verified ? 'Phone verified.' : 'That code did not match.'); })}>Verify</button>
-      <button className="btn secondary" disabled={busy || !draft} onClick={() => void act(async () => { const r = await api.call<{ remainingToday: number }>('sms.testSend', { operationKey: operationKey(), id: draft!.id, expectedRevision: draft!.revision }); setNote(`Test sent. ${r.remainingToday} left today.`); })}>Send test</button></div>
+      <button className="btn secondary" disabled={busy || !draft || unsaved} onClick={() => void act(async () => { const r = await api.call<{ remainingToday: number }>('sms.testSend', { operationKey: operationKey(), id: draft!.id, expectedRevision: draft!.revision }); setNote(`Test sent. ${r.remainingToday} left today.`); })}>Send test</button></div>
     {note && <p role="status">{note}</p>}
   </section>;
 }

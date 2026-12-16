@@ -17,6 +17,7 @@ export const textingSettings = {
   send_window_end_hour: { kind: 'int', min: 9, max: 21, required: 'sending', description: 'Hour by which sending stops in the recipient’s time zone (never after 21).' },
   contact_monthly_limit: { kind: 'int', min: 1, max: 31, required: 'sending', description: 'Marketing texts per contact per calendar month per workspace.' },
   carrier_daily_limit: { kind: 'int', min: 1, max: 2_000_000, required: 'sending', description: 'Texts per day per workspace, from the carrier registration tier.' },
+  mock_owner_review_threshold: { kind: 'int', min: 1, max: 2_000_000, required: 'optional', description: 'Practice broadcasts above this recipient count require an owner session. Unset requires an owner for every broadcast.' },
   mock_low_volume_daily_limit: { kind: 'int', min: 1, max: 2_000_000, required: 'optional', description: 'Daily practice carrier limit for an approved low-volume registration in mock enrollment.' },
   mock_standard_daily_limit: { kind: 'int', min: 1, max: 2_000_000, required: 'optional', description: 'Daily practice carrier limit for an approved Standard registration in mock enrollment.' },
   mock_sole_proprietor_daily_limit: { kind: 'int', min: 1, max: 2_000_000, required: 'optional', description: 'Daily practice carrier limit for an approved sole-proprietor registration in mock enrollment.' },

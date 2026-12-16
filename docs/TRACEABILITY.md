@@ -1,5 +1,9 @@
 # Flockletter requirement traceability
 
+## Practice broadcast safeguards · 2026-12-16
+
+WA-04-R04, FL-AT-043/044, WF-5, NUM-2–4 and partial CNT-1–3. The revision introducing [practice safeguards](implementation/PRACTICE_BROADCASTS.md) contains [two-workspace PostgreSQL checks](../tests/texting.test.ts) for consent, failure counters, current ownership, stale reviews and admission before charging allowance. [Synthetic cases](../tests/texting-safeguards.test.ts) exercise the English keyword rules and merged content. [The browser exercise](../scripts/prove-texting-onboarding.ts) checks blocked messages and correction. Scope is local mock transport. Live FL-AT-045, paid lookup, comprehensive content classification and CNT-4 escalation remain open.
+
 ## Reviewed imports, newsletter review and practice texting · 2026-12-16
 
 Local evidence only, using synthetic brands, disposable PostgreSQL and mock delivery. The revision introducing [the workflow](implementation/IMPORT_AND_REVIEW.md) contains these checks.

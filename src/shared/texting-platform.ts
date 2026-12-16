@@ -23,6 +23,7 @@ const campaignWording = z.object({
   stayTexts: z.boolean().optional(),
 }).strict();
 const mockAction = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('line_type'), contactId: z.uuid(), lineType: z.enum(['mobile', 'landline', 'unknown']) }).strict(),
   z.object({ kind: z.literal('registration_scenario'), registrationId: z.uuid(), scenario: z.enum(mockRegistrationScenarios), reason }).strict(),
   z.object({ kind: z.literal('fault'), target: z.enum([...registrationSteps, 'send']), faults: z.array(z.enum(mockFaults)).min(1).max(10) }).strict(),
   z.object({ kind: z.literal('brand'), registrationId: z.uuid(), status: z.enum(['APPROVED', 'FAILED', 'SUSPENDED']), errorCode: z.string().regex(/^30[789]\d{2}$/).optional() }).strict(),
@@ -60,7 +61,7 @@ export const textingPlatformCommands = {
     action: z.enum(['request_correction', 'complete_probation', 'accept_evidence', 'lift_suspension', 'void_practice_receipt']), expectedReceipt: z.string().regex(/^[0-9a-f]{64}$/).optional(), reason,
   }),
   'platform.textingProcess': define('Run one texting worker pass for a workspace now.', true, { operationKey, workspaceId }),
-  'platform.textingMock': define('Staging mock only: script provider faults, decide brand or campaign status, deliver queued callbacks, or receive a text from a phone.', true, {
+  'platform.textingMock': define('Staging mock only: simulate line type at consent, script provider faults, decide brand or campaign status, deliver queued callbacks, or receive a text from a phone.', true, {
     operationKey, workspaceId, action: mockAction }),
 };
 export type TextingPlatformCommand = keyof typeof textingPlatformCommands;
