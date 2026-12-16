@@ -917,7 +917,16 @@ it('restricts practice marketing within operator limits, isolates tenants and fa
   const ownerLimits={start:bounds.start+1,end:bounds.end-1,monthly:1};
   const input={operationKey:key(),expectedRevision:a.profile.revision,ownerLimits};
   await expect(run('sms.configure',{...input,ownerLimits:{...ownerLimits,monthly:bounds.monthly+1}})).rejects.toMatchObject({code:'texting_limit_widened'});
+  await expect(run('sms.configure',input,{...A,userId:'user_former_owner'})).rejects.toMatchObject({code:'owner_required'});
+  const draft=await run<{id:string;revision:number}>('sms.draft',{
+    operationKey:key(),companyId:company[A.workspaceId],body:'Practice limits check',
+  });
+  const request={id:draft.id,expectedRevision:draft.revision};
+  const before=await run<{digest:string}>('sms.review',request);
   const changed=await run('sms.configure',input);
+  await expect(run('sms.configure',{...input,operationKey:key()})).rejects.toMatchObject({code:'revision_conflict'});
+  await expect(run('sms.confirm',{...request,operationKey:key(),digest:before.digest})).rejects.toMatchObject({code:'review_changed'});
+  expect(await run('sms.review',request)).toMatchObject({effectiveLimits:ownerLimits});
   expect(await run('sms.configure',input)).toEqual(changed);
   expect((await status()).sendingLimits).toMatchObject({owner:ownerLimits,effective:ownerLimits,conflict:false});
   expect((await status(B)).sendingLimits).toEqual(other.sendingLimits);

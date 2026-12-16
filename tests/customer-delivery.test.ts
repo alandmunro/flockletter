@@ -1453,6 +1453,40 @@ it('compares only matching approved groups, retains a frozen comparison and flag
   expect(f.renderCalls).toEqual([]);
 });
 
+it('reconciles 400 approved recipients with 25 additions and seven opt-outs, then checks a smaller group', async () => {
+  const f = await factory();
+  const add = (start: number, end: number) => db.brand(f.workspaceId, f.brandId, sql => sql.query(
+    `INSERT INTO subscribers(workspace_id,brand_id,id,email_normalized,state)
+     SELECT $1,$2,gen_random_uuid(),'member'||i||'@shop.test','confirmed'
+     FROM generate_series($3::int,$4::int) AS i`, [f.workspaceId, f.brandId, start, end],
+  ));
+  await add(1, 399); // factory creates the first confirmed subscriber
+  await reviewAndApprove(f);
+  await db.brand(f.workspaceId, f.brandId, sql => sql.query(
+    `UPDATE subscribers SET state='unsubscribed'
+     WHERE email_normalized IN (SELECT 'member'||i||'@shop.test' FROM generate_series(1,7) AS i)`,
+  ));
+  await add(400, 424);
+  const review = (segmentId?: string) => f.delivery.execute('delivery.review', {
+    brandId: f.brandId, campaignId: f.campaign.id, expectedVersion: 1, operationKey: randomUUID(), segmentId,
+  }, f.actor) as Promise<DeliveryView>;
+  const all = await review();
+  expect(all.insights?.comparison).toEqual({ previous: 400, current: 418, added: 25, removed: 7 });
+  expect(all.insights?.overlap.unique).toBe(393);
+  const groups = new CommandService(db, undefined, async () => true);
+  const {id} = await groups.execute('segment.create', {
+    brandId: f.brandId, operationKey: randomUUID(), name: 'Twelve returning people',
+  }, f.actor) as { id: string };
+  await groups.execute('segment.members', {
+    brandId: f.brandId, segmentId: id, operationKey: randomUUID(), action: 'add',
+    emails: [...Array.from({length: 12}, (_, i) => `member${i+8}@shop.test`), 'member400@shop.test'],
+  }, f.actor);
+  const group = await review(id);
+  expect(group.insights?.comparison).toBeUndefined();
+  expect(group.insights?.overlap).toEqual({ campaigns: 12, greetings: 0, unique: 12 });
+  expect(f.renderCalls).toHaveLength(0);
+});
+
 it('deduplicates same-local-day greetings and queued campaigns without modifying either',async()=>{
   const f=await factory();
   const {DateAutomations}=await import('../src/server/date-automations/service.js');
